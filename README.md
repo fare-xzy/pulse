@@ -12,6 +12,17 @@
 - 多标签页（⌘T 新建，⌘↵ 发送，⌘S 保存）
 - 设置：超时、跟随重定向、HTTPS 证书校验开关（自签名 / 内网站点）
 
+## CLI / CI
+
+```bash
+node cli/pulse-run.mjs <pulse-data.json> --collection 集合名 \
+  --env 环境名 --iteration 2 --junit report.xml --html report.html --json result.json
+```
+
+- `pulse-data.json` = 桌面端「设置 → 数据文件」里的那个文件
+- 跑整个集合：环境变量、前后脚本、pm.test 断言、集合级 auth 继承全都生效
+- 退出码 0 全过 / 1 有失败 / 2 用法或数据错，可直接挂到 CI
+
 ## 数据
 
 全部数据存在一个 JSON 文件里（设置 → 数据文件 可看到路径，默认 `~/Library/Application Support/com.local.pulse/pulse-data.json`），可直接备份。
