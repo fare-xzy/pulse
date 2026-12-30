@@ -18,6 +18,8 @@ export function newRequest(partial = {}) {
     bodyText: '',
     bodyForm: [],
     auth: { type: 'none', token: '', username: '', password: '' },
+    preRequestScript: '',
+    testScript: '',
     ...partial,
   };
 }
@@ -76,6 +78,19 @@ export function findRequest(items, id) {
       if (hit) return hit;
     } else if (it.id === id) {
       return it;
+    }
+  }
+  return null;
+}
+
+/** 在 items 树里按 id 找请求节点，同时返回祖先文件夹链 */
+export function findRequestWithAncestors(items, id, ancestors = []) {
+  for (const it of items || []) {
+    if (it.kind === 'folder' || Array.isArray(it.items)) {
+      const hit = findRequestWithAncestors(it.items, id, [...ancestors, it]);
+      if (hit) return hit;
+    } else if (it.id === id) {
+      return { item: it, ancestors };
     }
   }
   return null;

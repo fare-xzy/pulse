@@ -86,3 +86,14 @@ export async function openAnyFile() {
 export function oauth2Token(args) {
   return invoke('oauth2_token', { args });
 }
+
+/** 通用「保存文件」对话框（不限制后缀，用于导出 HTML/XML 报告） */
+export async function saveTextFileDialog(defaultPath) {
+  try {
+    const res = await window.__TAURI__.dialog.save({ defaultPath });
+    return pathOf(res);
+  } catch (e) {
+    console.error('保存文件对话框失败', e);
+    return null;
+  }
+}

@@ -21,6 +21,8 @@ import {
   countRequests,
 } from './store.js';
 import { fromPostman, toPostman } from './postman.js';
+import { runOne } from './run.js';
+import { flattenRequests, parseDataFile, buildJUnit, buildHtmlReport } from './runner.js';
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
 const els = {};
@@ -60,6 +62,8 @@ function recipeOf(draft) {
     bodyText: draft.bodyText,
     bodyForm: draft.bodyForm,
     auth: draft.auth,
+    preRequestScript: draft.preRequestScript || '',
+    testScript: draft.testScript || '',
   };
 }
 
@@ -150,6 +154,7 @@ function renderCollections(root) {
         h('span', { class: 'caret' }, open ? '▾' : '▸'),
         h('span', { class: 'col-name' }, col.name),
         h('span', { class: 'col-count' }, String(countRequests(col.items))),
+        h('button', { class: 'icon-btn', title: '集合设置（名称 / 描述 / 集合级脚本）', onclick: (e) => { e.stopPropagation(); openCollectionSettingsModal(col); } }, '⚙'),
         h('button', { class: 'icon-btn', title: '删除集合', onclick: (e) => { e.stopPropagation(); confirmDeleteCollection(col); } }, '✕'),
       ),
     );
@@ -160,6 +165,7 @@ function renderCollections(root) {
       h('button', { class: 'btn btn-ghost side-add', onclick: createCollection }, '＋ 新建集合'),
       h('button', { class: 'btn btn-ghost side-add', title: '导入 Postman 集合 (JSON)', onclick: openImportModal }, '导入'),
       h('button', { class: 'btn btn-ghost side-add', title: '导出为 Postman 集合 (JSON)', onclick: openExportModal }, '导出'),
+      h('button', { class: 'btn btn-ghost side-add', title: '批量运行集合 / 导出测试报告 (Runner)', onclick: openRunnerModal }, '运行'),
     ),
   );
 }
@@ -403,6 +409,9 @@ function makeTab(draft, meta = {}) {
     subTab: 'params',
     respTab: 'body',
     pretty: true,
+    localVars: {},
+    testResults: null,
+    scriptLogs: [],
   };
 }
 
@@ -537,6 +546,7 @@ function renderSubTabs(tab) {
     ['headers', 'Headers' + (activeHeaders ? ` (${activeHeaders})` : '')],
     ['body', 'Body' + (d.bodyMode !== 'none' ? ' ●' : '')],
     ['auth', 'Auth' + (d.auth && d.auth.type !== 'none' ? ' ●' : '')],
+    ['scripts', '脚本' + ((d.preRequestScript && d.preRequestScript.trim()) || (d.testScript && d.testScript.trim()) ? ' ●' : '')],
   ];
   return h('div', { class: 'sub-tabs' },
     defs.map(([id, label]) =>
@@ -599,6 +609,7 @@ function renderReqPaneContent(tab) {
   }
   if (tab.subTab === 'body') return renderBodyPane(tab);
   if (tab.subTab === 'auth') return renderAuthPane(tab);
+  if (tab.subTab === 'scripts') return renderScriptsPane(tab);
   return h('div');
 }
 
@@ -857,148 +868,91 @@ function k_init(a) {
   if (!a.apiKey) a.apiKey = { key: '', value: '', placement: 'header' };
 }
 
+function renderScriptsPane(tab) {
+  const d = tab.draft;
+  if (d.preRequestScript == null) d.preRequestScript = '';
+  if (d.testScript == null) d.testScript = '';
+  const pre = h('textarea', {
+    class: 'body-textarea script-ta', spellcheck: 'false',
+    placeholder: '// 请求发送前执行：改请求头 / 设置变量\n// pm.environment.set("token", "abc");\n// pm.request.headers.upsert({ key: "X-Trace", value: "123" });',
+    oninput: (e) => { d.preRequestScript = e.target.value; },
+  });
+  pre.value = d.preRequestScript || '';
+  const post = h('textarea', {
+    class: 'body-textarea script-ta', spellcheck: 'false',
+    placeholder: '// 响应回来后执行：写断言\n// pm.test("状态码 200", () => pm.response.to.have.status(200));\n// pm.test("返回 success", () => pm.expect(pm.response.json().code).to.eql(0));',
+    oninput: (e) => { d.testScript = e.target.value; },
+  });
+  post.value = d.testScript || '';
+
+  const insert = (ta, snippet) => { ta.value = (ta.value ? ta.value + '\n' : '') + snippet; ta.dispatchEvent(new Event('input', { bubbles: true })); };
+
+  return h('div', { class: 'scripts-pane' },
+    h('div', { class: 'script-head' },
+      h('span', { class: 'script-label' }, '请求前脚本 (Pre-request)'),
+      h('span', { class: 'script-snippets' },
+        h('button', { class: 'chip', onclick: () => insert(pre, 'pm.environment.set("ts", String(Date.now()));') }, '设置变量'),
+        h('button', { class: 'chip', onclick: () => insert(pre, 'pm.request.headers.upsert({ key: "X-Request-Id", value: pm.variables.replaceIn("{{$guid}}") });') }, '加请求头'),
+      ),
+    ),
+    pre,
+    h('div', { class: 'script-head' },
+      h('span', { class: 'script-label' }, '测试脚本 / 断言 (Tests)'),
+      h('span', { class: 'script-snippets' },
+        h('button', { class: 'chip', onclick: () => insert(post, 'pm.test("状态码 200", () => pm.response.to.have.status(200));') }, '状态码 200'),
+        h('button', { class: 'chip', onclick: () => insert(post, 'pm.test("响应时间 < 2000ms", () => pm.expect(pm.response.responseTime).to.be.below(2000));') }, '耗时'),
+        h('button', { class: 'chip', onclick: () => insert(post, 'const data = pm.response.json();\npm.test("字段存在", () => pm.expect(data).to.have.property("id"));') }, '取 JSON 断言'),
+        h('button', { class: 'chip', onclick: () => insert(post, 'pm.test("把 token 存进环境变量", () => { const d = pm.response.json(); pm.environment.set("token", d.token); });') }, '存变量'),
+      ),
+    ),
+    post,
+    h('div', { class: 'hint' }, '在请求前脚本 / 测试脚本里都有 pm 对象，可用：pm.response.json() / text() / pm.expect() / pm.test() / pm.environment.set() / pm.collectionVariables.set() / pm.globals.set() / pm.variables.get() / pm.request.headers.upsert() / pm.sendRequest()；支持 async/await。集合和文件夹上的脚本会按 集合 → 文件夹 → 请求 顺序依次执行。'),
+  );
+}
+
 // ---------------------------------------------------------------- 发送
 
 async function sendActive() {
   const tab = activeTab();
   if (!tab || tab.sending) return;
   const d = tab.draft;
-  const vars = activeVars(tab.collectionId);
-
-  let url = interpolate((d.url || '').trim(), vars);
-  if (!url) { toast('请先填写 URL', 'err'); return; }
-  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) url = 'http://' + url;
-
-  const headers = [];
-  const seenLower = new Set();
-  for (const row of d.headers || []) {
-    if (row.enabled === false || !row.key) continue;
-    const k = interpolate(row.key, vars);
-    headers.push([k, interpolate(row.value ?? '', vars)]);
-    seenLower.add(k.toLowerCase());
-  }
-
-  // ---- Auth ----
-  const auth = d.auth || {};
-  if (auth.type === 'bearer' && auth.token && !seenLower.has('authorization')) {
-    headers.push(['Authorization', 'Bearer ' + interpolate(auth.token, vars)]);
-    seenLower.add('authorization');
-  } else if (auth.type === 'basic' && !seenLower.has('authorization')) {
-    headers.push(['Authorization', 'Basic ' + btoaUtf8(`${interpolate(auth.username || '', vars)}:${interpolate(auth.password || '', vars)}`)]);
-    seenLower.add('authorization');
-  } else if (auth.type === 'apikey' && auth.apiKey && auth.apiKey.key) {
-    const k = interpolate(auth.apiKey.key, vars);
-    const v = interpolate(auth.apiKey.value || '', vars);
-    if (auth.apiKey.placement === 'query') {
-      url += (url.includes('?') ? '&' : '?') + `${encodeURIComponent(k)}=${encodeURIComponent(v)}`;
-    } else if (!seenLower.has(k.toLowerCase())) {
-      headers.push([k, v]);
-      seenLower.add(k.toLowerCase());
-    }
-  } else if (auth.type === 'oauth2' && auth.oauth2) {
-    const o = auth.oauth2;
-    if (!o.accessToken || (o.expiresAt && o.expiresAt < Date.now() + 5000)) {
-      try {
-        const tok = await api.oauth2Token({
-          tokenUrl: interpolate(o.tokenUrl || '', vars),
-          clientId: interpolate(o.clientId || '', vars),
-          clientSecret: interpolate(o.clientSecret || '', vars),
-          scope: interpolate(o.scope || '', vars),
-          timeoutMs: Number(db.settings.timeoutMs) || 60000,
-          verifyTls: db.settings.verifyTls !== false,
-        });
-        if (tok.ok && tok.accessToken) {
-          o.accessToken = tok.accessToken;
-          o.expiresAt = tok.expiresIn ? Date.now() + tok.expiresIn * 1000 : 0;
-        } else {
-          toast('OAuth2 取 Token 失败: ' + (tok.error || ''), 'err');
-        }
-      } catch (e) {
-        toast('OAuth2 取 Token 失败: ' + (e && e.message ? e.message : e), 'err');
-      }
-    }
-    if (o.accessToken && !seenLower.has('authorization')) {
-      headers.push(['Authorization', 'Bearer ' + o.accessToken]);
-      seenLower.add('authorization');
-    }
-  }
-
-  // ---- Cookie Jar：带上该域名可用的 Cookie ----
-  const cookieStr = cookieHeaderFor(url);
-  if (cookieStr && !seenLower.has('cookie')) {
-    headers.push(['Cookie', cookieStr]);
-    seenLower.add('cookie');
-  }
-
-  // ---- Body ----
-  let body = null;
-  let multipart = null;
-  let bodyFile = null;
-  const hasCT = seenLower.has('content-type');
-  if (d.bodyMode === 'json') {
-    const text = interpolate(d.bodyText || '', vars);
-    if (text.trim() !== '') {
-      body = text;
-      if (!hasCT) { headers.push(['Content-Type', 'application/json']); seenLower.add('content-type'); }
-    }
-  } else if (d.bodyMode === 'text') {
-    const text = interpolate(d.bodyText || '', vars);
-    if (text !== '') body = text;
-  } else if (d.bodyMode === 'form') {
-    const pairs = (d.bodyForm || []).filter((p) => p.enabled !== false && (p.key || p.value));
-    if (pairs.length) {
-      body = pairs.map((p) => `${encodeURIComponent(interpolate(p.key || '', vars))}=${encodeURIComponent(interpolate(p.value ?? '', vars))}`).join('&');
-      if (!hasCT) { headers.push(['Content-Type', 'application/x-www-form-urlencoded']); seenLower.add('content-type'); }
-    }
-  } else if (d.bodyMode === 'multipart') {
-    const parts = (d.bodyMultipart || [])
-      .filter((p) => p.enabled !== false && p.key)
-      .map((p) => ({
-        key: interpolate(p.key, vars),
-        type: p.type === 'file' ? 'file' : 'text',
-        value: p.type === 'file' ? '' : interpolate(p.value || '', vars),
-        filePath: p.type === 'file' ? (p.filePath || '') : '',
-      }));
-    if (parts.length) multipart = parts;
-  } else if (d.bodyMode === 'binary') {
-    bodyFile = d.bodyFile || '';
-  }
+  if (!(d.url || '').trim()) { toast('请先填写 URL', 'err'); return; }
 
   tab.sending = true;
+  tab.clearError = null;
   const sendBtn = els.workspace.querySelector('.send-btn');
   if (sendBtn) { sendBtn.disabled = true; sendBtn.textContent = '发送中…'; }
   const pane = document.getElementById('resp-pane');
   if (pane) { pane.innerHTML = ''; pane.append(h('div', { class: 'resp-wait' }, '⏳ 请求发送中…')); }
 
-  let resp;
-  try {
-    resp = await api.sendRequest({
-      method: d.method,
-      url,
-      headers,
-      body,
-      multipart,
-      bodyFile,
-      timeoutMs: Number(db.settings.timeoutMs) || 60000,
-      followRedirects: db.settings.followRedirects !== false,
-      verifyTls: db.settings.verifyTls !== false,
-    });
-  } catch (e) {
-    resp = { ok: false, status: 0, statusText: '', durationMs: 0, sizeBytes: 0, headers: [], bodyText: '', bodyBase64: '', isText: true, contentType: '', finalUrl: '', error: String(e) };
-  }
+  const out = await runOne({
+    draft: d,
+    collectionId: tab.collectionId,
+    requestId: tab.requestId,
+    localVars: tab.localVars || (tab.localVars = {}),
+    requestName: d.name,
+  });
 
   tab.sending = false;
-  tab.response = resp;
-  tab.respTab = 'body';
+  if (out.aborted) {
+    tab.response = { ok: false, status: 0, statusText: '', durationMs: 0, sizeBytes: 0, headers: [], bodyText: '', bodyBase64: '', isText: true, contentType: '', finalUrl: '', error: out.error || '请求未发出' };
+    tab.testResults = [];
+    tab.scriptLogs = out.logs || [];
+  } else {
+    tab.response = out.response;
+    tab.testResults = out.testResults || [];
+    tab.scriptLogs = out.logs || [];
+  }
+  tab.respTab = (tab.testResults && tab.testResults.length) ? 'tests' : 'body';
   tab.pretty = true;
 
-  if (resp.ok && resp.headers && resp.headers.length) storeCookiesFromResponse(url, resp.headers);
-
+  const resp = tab.response;
+  const recUrl = out.built ? out.built.url : (d.url || '');
   db.history.unshift({
     id: uid(),
     ts: Date.now(),
     method: d.method,
-    url,
+    url: recUrl,
     status: resp.status,
     ok: resp.ok,
     durationMs: resp.durationMs,
@@ -1007,6 +961,8 @@ async function sendActive() {
   clampHistory();
   scheduleSave();
 
+  // 脚本可能改了环境/集合变量 → 刷新下拉与环境弹窗数据
+  renderEnvSelect();
   if (state.activeTabId === tab.id) {
     const btn = els.workspace.querySelector('.send-btn');
     if (btn) { btn.disabled = false; btn.textContent = '发送'; }
@@ -1039,13 +995,24 @@ function renderResponse(tab) {
 
   const cls = r.status < 300 ? 'ok' : r.status < 400 ? 'warn' : 'err';
   const cookies = (r.headers || []).filter(([k]) => k.toLowerCase() === 'set-cookie');
+  const tests = Array.isArray(tab.testResults) ? tab.testResults : [];
+  const passed = tests.filter((t) => t.pass).length;
 
-  const tabDefs = [['body', '响应体'], ['headers', `响应头 (${(r.headers || []).length})`]];
+  const tabDefs = [];
+  if (tests.length) tabDefs.push(['tests', `测试 (${passed}/${tests.length})`]);
+  tabDefs.push(['body', '响应体'], ['headers', `响应头 (${(r.headers || []).length})`]);
   if (cookies.length) tabDefs.push(['cookies', `Cookies (${cookies.length})`]);
-  const rt = tab.respTab === 'cookies' && !cookies.length ? 'body' : tab.respTab || 'body';
+  let rt = tab.respTab || 'body';
+  if (rt === 'cookies' && !cookies.length) rt = 'body';
+  if (rt === 'tests' && !tests.length) rt = 'body';
+
+  const testBadge = tests.length
+    ? h('span', { class: 'badge ' + (passed === tests.length ? 'badge-ok' : 'badge-err') }, `断言 ${passed}/${tests.length}`)
+    : null;
 
   const head = h('div', { class: 'resp-head' },
     h('span', { class: 'badge badge-' + cls }, `${r.status} ${r.statusText || ''}`.trim()),
+    testBadge,
     h('span', { class: 'resp-meta' }, `${r.durationMs} ms`),
     h('span', { class: 'resp-meta' }, formatBytes(r.sizeBytes)),
     r.contentType ? h('span', { class: 'resp-meta resp-ct' }, r.contentType) : null,
@@ -1062,11 +1029,33 @@ function renderResponse(tab) {
   );
 
   let content;
-  if (rt === 'headers') content = renderRespHeaders(r);
+  if (rt === 'tests') content = renderTests(tab);
+  else if (rt === 'headers') content = renderRespHeaders(r);
   else if (rt === 'cookies') content = renderRespCookies(cookies);
   else content = renderRespBody(r, tab);
 
   wrap.append(head, tabBar, h('div', { class: 'resp-content' }, content));
+  return wrap;
+}
+
+function renderTests(tab) {
+  const wrap = h('div', { class: 'tests-pane' });
+  const tests = tab.testResults || [];
+  for (const t of tests) {
+    wrap.append(
+      h('div', { class: 'test-row ' + (t.pass ? 'pass' : 'fail') },
+        h('span', { class: 'test-ico' }, t.pass ? '✓' : '✗'),
+        h('span', { class: 'test-name' }, t.name),
+        h('span', { class: 'test-ms' }, `${t.durationMs || 0} ms`),
+        t.error ? h('div', { class: 'test-err' }, t.error) : null,
+      ),
+    );
+  }
+  if (!tests.length) wrap.append(h('div', { class: 'hint' }, '没有断言。在「脚本」→「测试脚本」里用 pm.test(...) 写断言。'));
+  const logs = tab.scriptLogs || [];
+  if (logs.length) {
+    wrap.append(h('div', { class: 'script-logs-title' }, '脚本日志'), h('pre', { class: 'code script-logs' }, logs.join('\n')));
+  }
   return wrap;
 }
 
@@ -1208,6 +1197,220 @@ function openSaveModal(tab) {
   );
   openModal('保存到集合', content);
   setTimeout(() => nameInput.focus(), 30);
+}
+
+// ---------------------------------------------------------------- 集合设置（名称/描述/集合级脚本）
+
+function openCollectionSettingsModal(col) {
+  if (!Array.isArray(col.variables)) col.variables = [];
+  const nameIn = h('input', { class: 'text-input' });
+  nameIn.value = col.name || '';
+  nameIn.addEventListener('input', () => { col.name = nameIn.value; scheduleSave(); renderSidebar(); });
+  const descIn = h('input', { class: 'text-input', placeholder: '集合描述（可空）' });
+  descIn.value = col.description || '';
+  descIn.addEventListener('input', () => { col.description = descIn.value; scheduleSave(); });
+  const pre = h('textarea', { class: 'body-textarea script-ta', spellcheck: 'false', placeholder: '// 集合里所有请求发送前都会执行' });
+  pre.value = col.preRequestScript || '';
+  pre.addEventListener('input', () => { col.preRequestScript = pre.value; scheduleSave(); });
+  const post = h('textarea', { class: 'body-textarea script-ta', spellcheck: 'false', placeholder: '// 集合里所有请求返回后都会执行（可写 pm.test 断言）' });
+  post.value = col.testScript || '';
+  post.addEventListener('input', () => { col.testScript = post.value; scheduleSave(); });
+
+  openModal('集合设置 · ' + col.name, h('div', { class: 'form-col' },
+    h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '名称'), nameIn),
+    h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '描述'), descIn),
+    h('div', { class: 'script-label' }, '集合级 请求前脚本'),
+    pre,
+    h('div', { class: 'script-label' }, '集合级 测试脚本'),
+    post,
+    h('div', { class: 'hint' }, '集合级脚本对该集合下所有请求生效（顺序：集合 → 文件夹 → 请求）。单个请求也可以在「脚本」页写自己的脚本。'),
+  ), { width: 640 });
+}
+
+// ---------------------------------------------------------------- Collection Runner
+
+function summarizeRunner(results, totalMs, iterations, requestsPerIter) {
+  const totalRequests = results.length;
+  const passedRequests = results.filter((r) => r.ok && !(r.tests || []).some((t) => !t.pass)).length;
+  let totalTests = 0;
+  let passedTests = 0;
+  for (const r of results) {
+    for (const t of r.tests || []) { totalTests += 1; if (t.pass) passedTests += 1; }
+  }
+  return {
+    totalRequests,
+    passedRequests,
+    failedRequests: totalRequests - passedRequests,
+    totalTests,
+    passedTests,
+    failedTests: totalTests - passedTests,
+    totalMs,
+    iterations,
+    requestsPerIter,
+    finishedAt: new Date().toLocaleString(),
+  };
+}
+
+function renderRunnerRow(rec) {
+  const tests = rec.tests || [];
+  const passed = tests.filter((t) => t.pass).length;
+  const failed = !rec.ok || passed !== tests.length;
+  return h('div', { class: 'runner-row' + (failed ? ' fail' : '') },
+    h('span', { class: 'runner-iter' }, '#' + rec.iteration),
+    methodBadge(rec.method),
+    h('span', { class: 'runner-name', title: rec.url || '' }, rec.name),
+    h('span', { class: 'runner-status ' + (rec.ok ? 'ok' : 'err') }, rec.ok ? String(rec.status) : '失败'),
+    h('span', { class: 'runner-tests' }, tests.length ? `${passed}/${tests.length}` : '—'),
+    h('span', { class: 'runner-ms' }, `${rec.durationMs || 0} ms`),
+    rec.error ? h('span', { class: 'runner-err', title: rec.error }, rec.error) : null,
+  );
+}
+
+function openRunnerModal() {
+  if (!db.collections.length) { toast('还没有集合，无法运行', 'err'); return; }
+  const colSel = h('select', { class: 'text-input' }, db.collections.map((c) => h('option', { value: c.id }, `${c.name}（${countRequests(c.items)} 个请求）`)));
+  const itersIn = h('input', { class: 'text-input', type: 'number', min: '1', max: '10000' });
+  itersIn.value = '1';
+  const delayIn = h('input', { class: 'text-input', type: 'number', min: '0', max: '60000' });
+  delayIn.value = '0';
+  const stopCb = h('input', { type: 'checkbox' });
+  const dataInfo = h('div', { class: 'hint' }, '可选：CSV（首行表头）或 JSON 数组，每次迭代取一行，字段名可写 {{字段名}}');
+  let dataRows = [];
+  let running = false;
+  let lastResults = null;
+  let lastSummary = null;
+
+  const pickBtn = h('button', { class: 'btn', onclick: async () => {
+    const path = await api.openAnyFile();
+    if (!path) return;
+    try {
+      const text = await api.readTextFile(path);
+      dataRows = parseDataFile(path, text);
+      dataInfo.textContent = `已加载 ${dataRows.length} 行数据（${path.split('/').pop()}）`;
+      if (dataRows.length > 1) itersIn.value = String(dataRows.length);
+    } catch (e) {
+      toast('数据文件解析失败: ' + (e && e.message ? e.message : e), 'err');
+    }
+  } }, '选择数据文件…');
+
+  const listEl = h('div', { class: 'runner-list' });
+  const summaryEl = h('div', { class: 'runner-summary' }, '还没运行');
+  const exportBtns = h('div', { class: 'runner-exports' });
+
+  const exportTo = async (kind) => {
+    if (!lastResults) return;
+    const colName = colSel.options[colSel.selectedIndex] ? colSel.options[colSel.selectedIndex].textContent.replace(/（.*$/, '') : 'pulse';
+    const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+    let content;
+    let defName;
+    if (kind === 'json') {
+      content = JSON.stringify({ summary: lastSummary, results: lastResults }, null, 2);
+      defName = `${colName}_run_${stamp}.json`;
+    } else if (kind === 'html') {
+      content = buildHtmlReport(lastResults, lastSummary, `${colName} 运行报告`);
+      defName = `${colName}_run_${stamp}.html`;
+    } else {
+      content = buildJUnit(lastResults, lastSummary);
+      defName = `${colName}_run_${stamp}.xml`;
+    }
+    const path = await api.saveTextFileDialog(defName);
+    if (!path) return;
+    try {
+      await api.writeTextFile(path, content);
+      toast('已导出: ' + path);
+    } catch (e) {
+      toast('导出失败: ' + (e && e.message ? e.message : e), 'err');
+    }
+  };
+
+  const runBtn = h('button', { class: 'btn btn-primary', onclick: () => run() }, '开始运行');
+
+  async function run() {
+    if (running) return;
+    const col = db.collections.find((c) => c.id === colSel.value);
+    if (!col) return;
+    const flat = flattenRequests(col.items);
+    if (!flat.length) { toast('这个集合里没有请求', 'err'); return; }
+    const iterations = Math.max(1, Math.min(10000, Number(itersIn.value) || 1));
+    const delayMs = Math.max(0, Number(delayIn.value) || 0);
+    const stopOnFail = stopCb.checked;
+    running = true;
+    runBtn.disabled = true;
+    runBtn.textContent = '运行中…';
+    listEl.innerHTML = '';
+    exportBtns.innerHTML = '';
+    summaryEl.textContent = '运行中…';
+    summaryEl.className = 'runner-summary';
+    const t0 = Date.now();
+    const results = [];
+    let stoppedEarly = false;
+
+    outer: for (let it = 1; it <= iterations; it += 1) {
+      const row = dataRows.length ? dataRows[(it - 1) % dataRows.length] : {};
+      for (const { req } of flat) {
+        const out = await runOne({
+          draft: req,
+          collectionId: col.id,
+          requestId: req.id,
+          localVars: { ...row },
+          iteration: it,
+          requestName: req.name,
+        });
+        const resp = out.response || { ok: false, status: 0, error: out.error || '未发送', durationMs: 0 };
+        const tests = out.testResults || [];
+        const rec = {
+          iteration: it,
+          name: req.name || req.url,
+          method: req.method,
+          url: out.built ? out.built.url : req.url,
+          ok: !!resp.ok,
+          status: resp.status || 0,
+          durationMs: resp.durationMs || 0,
+          tests,
+          error: resp.error || out.error || '',
+          logs: out.logs || [],
+        };
+        results.push(rec);
+        listEl.append(renderRunnerRow(rec));
+        listEl.scrollTop = listEl.scrollHeight;
+        const failed = !rec.ok || tests.some((t) => !t.pass);
+        if (failed && stopOnFail) { stoppedEarly = true; break outer; }
+        if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+      }
+    }
+
+    const summary = summarizeRunner(results, Date.now() - t0, iterations, flat.length);
+    lastResults = results;
+    lastSummary = summary;
+    summaryEl.textContent = `共 ${summary.totalRequests} 次请求：通过 ${summary.passedRequests}，失败 ${summary.failedRequests}；断言 ${summary.passedTests}/${summary.totalTests} 通过；总耗时 ${summary.totalMs} ms` + (stoppedEarly ? '（遇失败提前停止）' : '');
+    summaryEl.className = 'runner-summary ' + (summary.failedRequests || summary.failedTests ? 'has-fail' : 'all-ok');
+    exportBtns.append(
+      h('button', { class: 'btn', onclick: () => exportTo('json') }, '导出 JSON'),
+      h('button', { class: 'btn', onclick: () => exportTo('html') }, '导出 HTML'),
+      h('button', { class: 'btn', onclick: () => exportTo('junit') }, '导出 JUnit XML'),
+    );
+    running = false;
+    runBtn.disabled = false;
+    runBtn.textContent = '开始运行';
+  }
+
+  const content = h('div', { class: 'form-col runner-modal' },
+    h('div', { class: 'runner-form' },
+      h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '集合'), colSel),
+      h('div', { class: 'field-row' },
+        h('span', { class: 'field-label' }, '迭代次数'), itersIn,
+        h('span', { class: 'field-label' }, '间隔 ms'), delayIn,
+        h('label', { class: 'check-row' }, stopCb, '遇失败停止'),
+      ),
+      h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '数据文件'), pickBtn),
+      dataInfo,
+      h('div', { class: 'field-row' }, runBtn, summaryEl),
+    ),
+    listEl,
+    exportBtns,
+    h('div', { class: 'hint' }, '提示：断言写在「脚本」页的测试脚本里（pm.test），集合/文件夹级脚本会先执行。每次请求都会跑一遍前置脚本 → 发送 → 断言。'),
+  );
+  openModal('集合运行 · Collection Runner', content, { width: 860 });
 }
 
 // ---------------------------------------------------------------- 环境变量

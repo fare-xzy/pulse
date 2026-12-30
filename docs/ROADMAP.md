@@ -75,10 +75,10 @@
 ### P2 — "接口测试"本体（核心差异）
 | # | 功能 | 说明 | 量级 |
 |---|---|---|---|
-| 1 | **Pre-request / Post-response 脚本** | webview 里直接 `new Function` 跑 JS，实现 `pm.*` shim：`pm.response.json()/text()`、`pm.test`、`pm.expect`（Chai 风格轻量实现）、`pm.environment/globals/collectionVariables.set|get`、`pm.variables`、`pm.sendRequest`、`pm.response.to.have.status` 等；集合/文件夹级脚本继承 | L |
-| 2 | 测试结果面板 | 断言逐条 pass/fail + 错误信息 + 响应时间断言 | M |
-| 3 | **Collection Runner** | 跑集合/文件夹、迭代次数、延迟、CSV/JSON 数据驱动、失败继续/中止、结果汇总 | L |
-| 4 | 结果导出 & 历史 | JUnit XML / JSON / HTML 报告，测试历史对比 | M |
+| 1 | ✅ **Pre-request / Post-response 脚本** | webview 里直接 `new Function` 跑 JS，实现 `pm.*` shim：`pm.response.json()/text()`、`pm.test`、`pm.expect`（Chai 风格轻量实现）、`pm.environment/globals/collectionVariables.set|get`、`pm.variables`、`pm.sendRequest`、`pm.response.to.have.status` 等；集合/文件夹级脚本继承 | L |
+| 2 | ✅ 测试结果面板 | 断言逐条 pass/fail + 错误信息 + 响应时间断言 | M |
+| 3 | ✅ **Collection Runner** | 跑集合/文件夹、迭代次数、延迟、CSV/JSON 数据驱动、失败继续/中止、结果汇总 | L |
+| 4 | 🟡 结果导出 ✅ JUnit XML / JSON / HTML ／ 测试历史对比 ⬜ | M |
 
 ### P3 — 自动化 / 工程化（按需）
 | # | 功能 | 说明 | 量级 |
@@ -116,3 +116,7 @@
 - ✅ P1-3 部分: API Key（Header/Query 位置）、OAuth2 客户端凭证（后台命令取 token + expires 缓存，发送时自动续）
 - ✅ P1-4 部分: 变量作用域 环境>集合>全局；全局变量/集合变量编辑入口（变量弹窗）；动态变量 $randomInt/$guid/$randomUUID/$timestamp/$isoTimestamp/$randomEmail/$randomBoolean
 - ✅ P1-5 Cookie Jar
+- ✅ P2-1 脚本引擎 `src/scripts.js`（pm.* shim + Chai 风格 expect，支持 async/await、pm.sendRequest、请求头修改、集合→文件夹→请求脚本继承）+ `src/run.js` 统一执行链路（主界面发送与 Runner 共用）
+- ✅ P2-2 响应面板「测试」tab + 断言 badge + 脚本日志
+- ✅ P2-3 Runner（集合树拍平、迭代、间隔、CSV/JSON 数据驱动、遇失败停止、进度列表、汇总）
+- ✅ P2-4 导出 JSON / HTML / JUnit XML 报告
