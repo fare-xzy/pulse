@@ -13,7 +13,12 @@ import {
   urlParams,
   applyParams,
   clampHistory,
+  findRequest,
+  removeItemById,
+  collectRequestIds,
+  countRequests,
 } from './store.js';
+import { fromPostman, toPostman } from './postman.js';
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
 const els = {};
@@ -41,8 +46,10 @@ function fmtTime(ts) {
 
 function recipeOf(draft) {
   return {
+    kind: 'request',
     id: draft.id,
     name: draft.name,
+    description: draft.description || '',
     method: draft.method,
     url: draft.url,
     params: draft.params,
@@ -132,7 +139,7 @@ function renderSidebar() {
 
 function renderCollections(root) {
   if (!db.collections.length) {
-    root.append(h('div', { class: 'empty-hint' }, '还没有集合。发送请求后点「保存到集合」，把常用接口存起来。'));
+    root.append(h('div', { class: 'empty-hint' }, '还没有集合。可以「导入」Postman 集合，或用「保存到集合」把自己的请求存起来。'));
   }
   for (const col of db.collections) {
     const open = state.expanded.has(col.id);
@@ -140,24 +147,53 @@ function renderCollections(root) {
       h('div', { class: 'col-head', onclick: () => { open ? state.expanded.delete(col.id) : state.expanded.add(col.id); renderSidebar(); } },
         h('span', { class: 'caret' }, open ? '▾' : '▸'),
         h('span', { class: 'col-name' }, col.name),
-        h('span', { class: 'col-count' }, String(col.requests.length)),
+        h('span', { class: 'col-count' }, String(countRequests(col.items))),
         h('button', { class: 'icon-btn', title: '删除集合', onclick: (e) => { e.stopPropagation(); confirmDeleteCollection(col); } }, '✕'),
       ),
     );
-    if (open) {
-      if (!col.requests.length) root.append(h('div', { class: 'col-empty' }, '（空）'));
-      for (const req of col.requests) {
-        root.append(
-          h('div', { class: 'req-item', title: req.url || '', onclick: () => openFromCollection(col.id, req) },
-            methodBadge(req.method),
-            h('span', { class: 'req-name' }, req.name || req.url || '未命名'),
-            h('button', { class: 'icon-btn req-del', title: '删除请求', onclick: (e) => { e.stopPropagation(); deleteRequest(col, req); } }, '✕'),
-          ),
-        );
-      }
+    if (open) renderItemList(root, col, col.items, 0);
+  }
+  root.append(
+    h('div', { class: 'side-actions' },
+      h('button', { class: 'btn btn-ghost side-add', onclick: createCollection }, '＋ 新建集合'),
+      h('button', { class: 'btn btn-ghost side-add', title: '导入 Postman 集合 (JSON)', onclick: openImportModal }, '导入'),
+      h('button', { class: 'btn btn-ghost side-add', title: '导出为 Postman 集合 (JSON)', onclick: openExportModal }, '导出'),
+    ),
+  );
+}
+
+function renderItemList(root, col, items, depth) {
+  if (!items || !items.length) {
+    if (depth === 0) root.append(h('div', { class: 'col-empty' }, '（空）'));
+    return;
+  }
+  for (const it of items) {
+    const pad = 6 + depth * 14;
+    if (it.kind === 'folder' || Array.isArray(it.items)) {
+      const open = state.expanded.has(it.id);
+      root.append(
+        h('div', {
+          class: 'col-head folder-head',
+          style: `padding-left:${pad}px`,
+          onclick: () => { open ? state.expanded.delete(it.id) : state.expanded.add(it.id); renderSidebar(); },
+        },
+          h('span', { class: 'caret' }, open ? '▾' : '▸'),
+          h('span', { class: 'col-name' }, it.name || '文件夹'),
+          h('span', { class: 'col-count' }, String(countRequests(it.items))),
+          h('button', { class: 'icon-btn', title: '删除文件夹', onclick: (e) => { e.stopPropagation(); confirmDeleteItem(col, it); } }, '✕'),
+        ),
+      );
+      if (open) renderItemList(root, col, it.items, depth + 1);
+    } else {
+      root.append(
+        h('div', { class: 'req-item', style: `padding-left:${pad + 12}px`, title: it.url || '', onclick: () => openFromCollection(col.id, it) },
+          methodBadge(it.method),
+          h('span', { class: 'req-name' }, it.name || it.url || '未命名'),
+          h('button', { class: 'icon-btn req-del', title: '删除请求', onclick: (e) => { e.stopPropagation(); deleteRequest(col, it); } }, '✕'),
+        ),
+      );
     }
   }
-  root.append(h('button', { class: 'btn btn-ghost side-add', onclick: createCollection }, '＋ 新建集合'));
 }
 
 function renderHistory(root) {
@@ -188,7 +224,7 @@ function createCollection() {
     const ok = h('button', { class: 'btn btn-primary', onclick: () => {
       const name = inp.value.trim();
       if (!name) { toast('请输入集合名称', 'err'); return; }
-      const col = { id: uid(), name, requests: [] };
+      const col = { id: uid(), name, items: [] };
       db.collections.push(col);
       state.expanded.add(col.id);
       scheduleSave();
@@ -204,7 +240,7 @@ function createCollection() {
 
 function confirmDeleteCollection(col) {
   openModal('删除集合', h('div', { class: 'form-col' },
-    h('div', {}, `确定删除集合「${col.name}」？其中 ${col.requests.length} 个请求会一起删除。`),
+    h('div', {}, `确定删除集合「${col.name}」？其中 ${countRequests(col.items)} 个请求会一起删除。`),
     h('div', { class: 'modal-actions' },
       h('button', { class: 'btn', onclick: closeModal }, '取消'),
       h('button', { class: 'btn btn-danger', onclick: () => {
@@ -220,13 +256,127 @@ function confirmDeleteCollection(col) {
   ));
 }
 
-function deleteRequest(col, req) {
-  col.requests = col.requests.filter((r) => r.id !== req.id);
-  for (const tab of state.tabs) if (tab.requestId === req.id) { tab.requestId = null; tab.collectionId = null; }
+function deleteRequest(col, item) {
+  const ids = new Set(collectRequestIds(item));
+  if (!removeItemById(col.items, item.id)) return;
+  for (const tab of state.tabs) {
+    if (tab.requestId && ids.has(tab.requestId)) { tab.requestId = null; tab.collectionId = null; }
+  }
   scheduleSave();
   renderSidebar();
   renderWorkspace();
-  toast('已删除请求');
+  toast('已删除');
+}
+
+function confirmDeleteItem(col, item) {
+  const n = countRequests(item.items);
+  openModal('删除文件夹', h('div', { class: 'form-col' },
+    h('div', {}, `确定删除文件夹「${item.name}」？其中 ${n} 个请求会一起删除。`),
+    h('div', { class: 'modal-actions' },
+      h('button', { class: 'btn', onclick: closeModal }, '取消'),
+      h('button', { class: 'btn btn-danger', onclick: () => { deleteRequest(col, item); closeModal(); } }, '删除'),
+    ),
+  ));
+}
+
+// ---------------------------------------------------------------- 导入 / 导出 Postman
+
+function uniqueName(base, list) {
+  let name = base || '未命名';
+  let i = 2;
+  while (list.some((x) => x.name === name)) { name = `${base} (${i})`; i += 1; }
+  return name;
+}
+
+/** 导入后把文件夹全部展开，方便一眼看到内容 */
+function expandFolders(items) {
+  for (const it of items || []) {
+    if (it.kind === 'folder' || Array.isArray(it.items)) {
+      state.expanded.add(it.id);
+      expandFolders(it.items);
+    }
+  }
+}
+
+function openImportModal() {
+  const ta = h('textarea', { class: 'body-textarea', spellcheck: 'false', placeholder: '把 Postman 导出的 collection.json 内容粘贴到这里…' });
+  const content = h('div', { class: 'form-col' },
+    h('button', { class: 'btn', onclick: async () => {
+      const path = await api.openJsonFile();
+      if (!path) return;
+      try {
+        const text = await api.readTextFile(path);
+        doImportPostman(text);
+      } catch (e) {
+        toast('读取文件失败: ' + (e && e.message ? e.message : e), 'err');
+      }
+    } }, '从文件选择 JSON…'),
+    h('div', { class: 'hint' }, '支持 Postman Collection v2.0 / v2.1 导出的 JSON：文件夹、请求、查询参数、请求头、请求体、Bearer/Basic/API Key 鉴权、集合变量（会建同名环境）。'),
+    ta,
+    h('div', { class: 'modal-actions' },
+      h('button', { class: 'btn', onclick: closeModal }, '取消'),
+      h('button', { class: 'btn btn-primary', onclick: () => doImportPostman(ta.value) }, '导入'),
+    ),
+  );
+  openModal('导入 Postman 集合', content, { width: 560 });
+}
+
+function doImportPostman(text) {
+  if (!text || !text.trim()) { toast('内容为空', 'err'); return; }
+  let json;
+  try { json = JSON.parse(text); } catch (e) { toast('JSON 解析失败: ' + e.message, 'err'); return; }
+  let parsed;
+  try { parsed = fromPostman(json); } catch (e) { toast(e.message || '导入失败', 'err'); return; }
+
+  const name = uniqueName(parsed.name, db.collections);
+  const col = { id: uid(), name, description: parsed.description || '', items: parsed.items };
+  db.collections.push(col);
+  state.expanded.add(col.id);
+  expandFolders(parsed.items);
+  if (parsed.variables.length) {
+    db.environments.push({ id: uid(), name: uniqueName(name + ' 变量', db.environments), vars: parsed.variables });
+    renderEnvSelect();
+  }
+  scheduleSave();
+  renderSidebar();
+  closeModal();
+
+  const n = countRequests(col.items);
+  const notes = [];
+  const w = parsed.warnings;
+  if (w.scripts) notes.push(`${w.scripts} 个脚本已忽略（脚本支持在下一阶段）`);
+  if (w.files) notes.push(`${w.files} 个文件上传项已忽略`);
+  if (w.badAuth) notes.push(`${w.badAuth} 个认证类型暂不支持`);
+  toast(`已导入「${name}」：${n} 个请求` + (notes.length ? '（' + notes.join('；') + '）' : ''), notes.length ? '' : '');
+}
+
+function openExportModal() {
+  if (!db.collections.length) { toast('还没有可导出的集合', 'err'); return; }
+  const sel = h('select', { class: 'text-input' }, db.collections.map((c) => h('option', { value: c.id }, c.name)));
+  const content = h('div', { class: 'form-col' },
+    h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '集合'), sel),
+    h('div', { class: 'hint' }, '导出为 Postman Collection v2.1 JSON，可直接被 Postman 导入。'),
+    h('div', { class: 'modal-actions' },
+      h('button', { class: 'btn', onclick: closeModal }, '取消'),
+      h('button', { class: 'btn', onclick: async () => {
+        const col = db.collections.find((c) => c.id === sel.value);
+        if (await api.copyText(JSON.stringify(toPostman(col), null, 2))) { toast('导出 JSON 已复制到剪贴板'); closeModal(); }
+      } }, '复制 JSON'),
+      h('button', { class: 'btn btn-primary', onclick: async () => {
+        const col = db.collections.find((c) => c.id === sel.value);
+        const path = await api.saveJsonFileDialog(`${col.name || 'collection'}.postman_collection.json`);
+        if (!path) return;
+        try {
+          await api.writeTextFile(path, JSON.stringify(toPostman(col), null, 2));
+          toast('已导出到 ' + path);
+          closeModal();
+        } catch (e) {
+          toast('导出失败: ' + (e && e.message ? e.message : e), 'err');
+        }
+      } }, '保存到文件…'),
+    ),
+  );
+  openModal('导出 Postman 集合', content, { width: 520 });
 }
 
 function clearHistory() {
@@ -795,7 +945,7 @@ function saveCurrent() {
   if (!tab) return;
   if (tab.requestId && tab.collectionId) {
     const col = db.collections.find((c) => c.id === tab.collectionId);
-    const req = col && col.requests.find((r) => r.id === tab.requestId);
+    const req = col && findRequest(col.items, tab.requestId);
     if (req) {
       Object.assign(req, recipeOf(tab.draft));
       req.id = tab.requestId;
@@ -827,19 +977,19 @@ function openSaveModal(tab) {
     if (colId === '__new__') {
       const colName = newColInput.value.trim();
       if (!colName) { toast('请输入新集合名称', 'err'); return; }
-      const col = { id: uid(), name: colName, requests: [] };
+      const col = { id: uid(), name: colName, items: [] };
       db.collections.push(col);
       colId = col.id;
     }
     const col = db.collections.find((c) => c.id === colId);
-    const reqObj = { ...recipeOf(tab.draft), name };
-    if (tab.requestId) {
-      const exist = col.requests.find((r) => r.id === tab.requestId);
-      if (exist) { Object.assign(exist, reqObj); }
-      else { col.requests.push(reqObj); }
+    const reqObj = { ...recipeOf(tab.draft), name, kind: 'request' };
+    const exist = tab.requestId ? findRequest(col.items, tab.requestId) : null;
+    if (exist) {
+      Object.assign(exist, reqObj);
+      exist.id = tab.requestId;
     } else {
-      reqObj.id = reqObj.id || uid();
-      col.requests.push(reqObj);
+      if (!reqObj.id) reqObj.id = uid();
+      col.items.push(reqObj);
     }
     tab.requestId = reqObj.id;
     tab.collectionId = col.id;
@@ -1029,7 +1179,7 @@ function seedIfEmpty() {
   db.collections.push({
     id: uid(),
     name: '示例',
-    requests: [
+    items: [
       newRequest({ id: uid(), name: 'GET 查询参数', method: 'GET', url: '{{base_url}}/get?page=1&size=10' }),
       newRequest({
         id: uid(),

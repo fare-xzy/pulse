@@ -5,11 +5,14 @@ mod store;
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             http::send_request,
             store::store_load,
             store::store_save,
             store::data_file_path,
+            store::read_text_file,
+            store::write_text_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Pulse");

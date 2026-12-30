@@ -32,3 +32,42 @@ export async function copyText(text) {
     }
   }
 }
+
+export const readTextFile = (path) => invoke('read_text_file', { path });
+
+export const writeTextFile = (path, content) => invoke('write_text_file', { path, content });
+
+function pathOf(res) {
+  if (!res) return null;
+  if (typeof res === 'string') return res;
+  if (typeof res === 'object' && res.path) return res.path;
+  return null;
+}
+
+/** 系统「打开文件」对话框 → 返回绝对路径或 null（取消） */
+export async function openJsonFile() {
+  try {
+    const res = await window.__TAURI__.dialog.open({
+      multiple: false,
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    });
+    return pathOf(res);
+  } catch (e) {
+    console.error('打开文件对话框失败', e);
+    return null;
+  }
+}
+
+/** 系统「保存文件」对话框 → 返回绝对路径或 null（取消） */
+export async function saveJsonFileDialog(defaultPath) {
+  try {
+    const res = await window.__TAURI__.dialog.save({
+      defaultPath,
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    });
+    return pathOf(res);
+  } catch (e) {
+    console.error('保存文件对话框失败', e);
+    return null;
+  }
+}

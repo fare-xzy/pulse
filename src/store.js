@@ -7,6 +7,7 @@ export const uid = () =>
 
 export function newRequest(partial = {}) {
   return {
+    kind: 'request',
     id: uid(),
     name: '未命名请求',
     method: 'GET',
@@ -38,10 +39,80 @@ export async function loadDb() {
         if (parsed[k] !== undefined && parsed[k] !== null) db[k] = parsed[k];
       }
       db.settings = { ...{ timeoutMs: 60000, followRedirects: true, verifyTls: true }, ...db.settings };
+      migrateDb();
     }
   } catch (e) {
     console.error('读取本地数据失败', e);
   }
+}
+
+/** 老数据 (collection.requests 平铺) → 树形 items (folder/request) */
+export function migrateDb() {
+  for (const col of db.collections || []) {
+    if (!Array.isArray(col.items)) {
+      col.items = (col.requests || []).map((r) => ({ kind: 'request', ...r }));
+      delete col.requests;
+    }
+    fixKinds(col.items);
+  }
+}
+
+function fixKinds(items) {
+  for (const it of items || []) {
+    if (!it.kind) it.kind = Array.isArray(it.items) ? 'folder' : 'request';
+    if (Array.isArray(it.items)) fixKinds(it.items);
+  }
+}
+
+// ---------- 集合树 helpers ----------
+
+/** 在 items 树里按 id 找请求节点 */
+export function findRequest(items, id) {
+  for (const it of items || []) {
+    if (it.kind === 'folder' || Array.isArray(it.items)) {
+      const hit = findRequest(it.items, id);
+      if (hit) return hit;
+    } else if (it.id === id) {
+      return it;
+    }
+  }
+  return null;
+}
+
+/** 删掉 items 树里 id 对应的节点（递归） */
+export function removeItemById(items, id) {
+  if (!Array.isArray(items)) return false;
+  const idx = items.findIndex((it) => it.id === id);
+  if (idx >= 0) {
+    items.splice(idx, 1);
+    return true;
+  }
+  for (const it of items) {
+    if (Array.isArray(it.items) && removeItemById(it.items, id)) return true;
+  }
+  return false;
+}
+
+/** 收集节点（文件夹则递归）下所有请求 id */
+export function collectRequestIds(item) {
+  const out = [];
+  if (!item) return out;
+  if (item.kind === 'folder' || Array.isArray(item.items)) {
+    for (const c of item.items || []) out.push(...collectRequestIds(c));
+  } else if (item.id) {
+    out.push(item.id);
+  }
+  return out;
+}
+
+/** 统计文件夹/集合下有多少个请求 */
+export function countRequests(items) {
+  let n = 0;
+  for (const it of items || []) {
+    if (it.kind === 'folder' || Array.isArray(it.items)) n += countRequests(it.items);
+    else n += 1;
+  }
+  return n;
 }
 
 let saveTimer = null;

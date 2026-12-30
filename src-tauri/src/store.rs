@@ -34,3 +34,14 @@ pub fn data_file_path(app: AppHandle) -> Result<String, String> {
     let p = data_file(&app)?;
     Ok(p.to_string_lossy().to_string())
 }
+
+/// 导入 / 导出用：读写任意文本文件（路径来自系统文件对话框）
+#[tauri::command(async)]
+pub fn read_text_file(path: String) -> Result<String, String> {
+    fs::read_to_string(&path).map_err(|e| format!("读取文件失败: {e}"))
+}
+
+#[tauri::command(async)]
+pub fn write_text_file(path: String, content: String) -> Result<(), String> {
+    fs::write(&path, content).map_err(|e| format!("写文件失败: {e}"))
+}
