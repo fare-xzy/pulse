@@ -84,9 +84,9 @@
 | # | 功能 | 说明 | 量级 |
 |---|---|---|---|
 | 1 | CLI：`pulse run collection.json` | Rust 独立二进制复用 reqwest；脚本引擎嵌 quickjs/boa（不依赖 Node） | L |
-| 2 | 本地 Mock Server | 按 Examples 起 mock 接口 | M |
+| 2 | ✅ 本地 Mock Server | 按「示例响应」起本地 HTTP 服务，路径模板 {id} 匹配，命中统计 | M |
 | 3 | 定时 Monitor | 本地 cron + 通知/Webhook | M |
-| 4 | 更多导入：OpenAPI / HAR / cURL / Insomnia / .env | | M |
+| 4 | 🟡 更多导入：✅ OpenAPI 3 / Swagger、✅ HAR、✅ cURL ／ Insomnia·.env ⬜ | | M |
 | 5 | 简化版 Flows（请求链 + 提取变量）+ GraphQL | | M/L |
 | 6 | 多协议：WebSocket / gRPC | | L |
 
@@ -123,3 +123,7 @@
 - ✅ P1-6 部分: 代理（设置里填 http://host:port，ureq Proxy 生效）
 - ✅ P1-7 部分: 复制为 cURL / 响应查找（mark 高亮 + 处数）/ 保存响应到文件
 - ✅ P1-9 完整: 请求栏「代码」按钮 → cURL / JS / Python / Java 11 / Go 片段，一键复制
+- ✅ P3-2 Mock Server（Rust 标准库 TcpListener，集合内每个请求的第一个示例作返回；Mock 弹窗启停/端口/状态；2 条 Rust 单测）
+- ✅ P1-7 部分「存为示例」（响应区按钮 → examples 落进请求，Mock 用）
+- ✅ P3-4 部分: OpenAPI 3/Swagger、HAR（含示例响应）、cURL 命令导入（自动识别格式）
+- ✅ 测试脚本落进 repo `tests/`（smoke + script + codegen + import）

@@ -1,0 +1,94 @@
+import { createScriptRuntime } from 'file:///Volumes/EiHei/work/idea/rust/Pulse/src/scripts.js';
+import { parseCsv, parseDataFile, flattenRequests, buildJUnit, buildHtmlReport } from 'file:///Volumes/EiHei/work/idea/rust/Pulse/src/runner.js';
+import { db } from 'file:///Volumes/EiHei/work/idea/rust/Pulse/src/store.js';
+
+let fails = 0;
+const ok = (name, cond) => { console.log((cond ? 'PASS ' : 'FAIL ') + name); if (!cond) fails++; };
+
+// ---- 1. 断言 API ----
+const resp = {
+  ok: true, status: 200, statusText: 'OK', durationMs: 12, sizeBytes: 90,
+  headers: [['content-type', 'application/json']],
+  bodyText: JSON.stringify({ code: 0, data: { id: 1, name: 'a', tags: ['x', 'y'] }, list: [1, 2, 3], ok: true }),
+  bodyBase64: '', isText: true, contentType: 'application/json', finalUrl: '', error: null,
+};
+const rt = createScriptRuntime({ phase: 'test', response: resp, localVars: {} });
+const results = await rt.run([`
+  pm.test('状态码 200', () => pm.response.to.have.status(200));
+  pm.test('code 是 0', () => pm.expect(pm.response.json().code).to.eql(0));
+  pm.test('data.name 是 a', () => pm.expect(pm.response.json().data.name).to.equal('a'));
+  pm.test('tags 包含 x', () => pm.expect(pm.response.json().data.tags).to.include('x'));
+  pm.test('list 长度 3', () => pm.expect(pm.response.json().list).to.have.lengthOf(3));
+  pm.test('id 大于 0', () => pm.expect(pm.response.json().data.id).to.be.above(0));
+  pm.test('是对象', () => pm.expect(pm.response.json().data).to.be.an('object'));
+  pm.test('响应头齐', () => pm.response.to.have.header('content-type'));
+  pm.test('失败用例(应失败)', () => pm.expect(pm.response.json().code).to.equal(1));
+  pm.test('状态码不是404', () => pm.response.to.not.have.status(404));
+  pm.test('not.equal 生效', () => pm.expect(1).to.not.equal(2));
+  pm.test('异步断言', async () => { await new Promise((r) => setTimeout(r, 5)); pm.expect(1 + 1).to.equal(2); });
+  console.log('hello', { a: 1 });
+`]);
+ok('断言条数 = 12', results.length === 12);
+const byName = Object.fromEntries(results.map((r) => [r.name, r]));
+ok('状态码 200 pass', byName['状态码 200'].pass === true);
+ok('失败用例 fail', byName['失败用例(应失败)'].pass === false && /期望 0 等于 1/.test(byName['失败用例(应失败)'].error));
+ok('not.have.status pass', byName['状态码不是404'].pass === true);
+ok('not.equal pass', byName['not.equal 生效'].pass === true);
+ok('异步断言 pass', byName['异步断言'].pass === true);
+ok('console.log 进日志', rt.logs.some((l) => l.startsWith('hello')));
+ok('其余 10 条全过', results.filter((r) => r.pass).length === 11);
+
+// ---- 2. 变量作用域 + 请求头修改 ----
+db.collections.push({ id: 'c1', name: 't', items: [], variables: [] });
+db.environments.push({ id: 'e1', name: 'env', vars: [] });
+db.activeEnvId = 'e1';
+db.globals.length = 0;
+const built = { method: 'GET', url: 'http://x', headers: [] };
+const rt2 = createScriptRuntime({ phase: 'pre', built, draft: { method: 'GET' }, collectionId: 'c1', localVars: {} });
+await rt2.run([
+  `pm.environment.set('token','T1'); pm.globals.set('g','G1'); pm.collectionVariables.set('cv','C1'); pm.variables.set('loc','L1'); pm.request.headers.upsert({key:'X-A', value:'1'});`,
+]);
+ok('env 变量写入', db.environments.find((e) => e.id === 'e1').vars.some((v) => v.key === 'token' && v.value === 'T1'));
+ok('globals 写入', db.globals.some((v) => v.key === 'g' && v.value === 'G1'));
+ok('collection 变量写入', db.collections.find((c) => c.id === 'c1').variables.some((v) => v.key === 'cv' && v.value === 'C1'));
+ok('请求头被修改', built.headers.length === 1 && built.headers[0][0] === 'X-A');
+ok('hdrOps 记录', rt2.hdrOps.length === 1 && rt2.hdrOps[0].op === 'upsert');
+const rt3 = createScriptRuntime({ phase: 'test', response: resp, collectionId: 'c1', localVars: {} });
+const r3 = await rt3.run([`pm.test('能读到 env', () => pm.expect(pm.environment.get('token')).to.equal('T1'));
+pm.test('pm.variables 跨作用域', () => pm.expect(pm.variables.get('cv')).to.equal('C1'));
+pm.test('replaceIn 生效', () => pm.expect(pm.variables.replaceIn('{{token}}-x')).to.equal('T1-x'));`]);
+ok('读 env/集合变量 + replaceIn', r3.every((t) => t.pass));
+
+// ---- 3. 脚本抛错 ----
+const rt4 = createScriptRuntime({ phase: 'pre', built, draft: {}, localVars: {} });
+await rt4.run([`throw new Error('boom');`]);
+ok('脚本异常被捕获', rt4.errors.length === 1 && rt4.errors[0].includes('boom'));
+
+// ---- 4. pm.sendRequest ----
+global.window = { __TAURI__: { core: { invoke: async (cmd, args) => ({ ok: true, status: 201, statusText: 'Created', durationMs: 3, sizeBytes: 5, headers: [], bodyText: '{"a":1}', isText: true }) } }, clipboardManager: { writeText: async () => {} } };
+const rt5 = createScriptRuntime({ phase: 'test', response: resp, localVars: {} });
+const r5 = await rt5.run([`pm.test('sendRequest', async () => { const r = await pm.sendRequest('http://fake/x'); pm.expect(r.code).to.equal(201); pm.expect(r.json().a).to.equal(1); });`]);
+ok('pm.sendRequest 工作', r5[0].pass === true);
+
+// ---- 5. runner 解析 ----
+const csv = '\uFEFFname,age,"note"\r\n阿恒,18,"说 ""你好"""\nBob,20,hi\n';
+const rows = parseCsv(csv);
+ok('CSV 解析 2 行 3 列', rows.length === 2 && rows[0].name === '阿恒' && rows[0].note === '说 "你好"' && rows[1].age === '20');
+const j = parseDataFile('d.json', '[{"id":1,"ok":true},{"id":2}]');
+ok('JSON 数据文件', j.length === 2 && j[0].ok === 'true' && j[1].id === '2');
+const flat = flattenRequests([{ kind: 'request', id: 'r1' }, { kind: 'folder', id: 'f1', items: [{ kind: 'request', id: 'r2' }, { kind: 'folder', id: 'f2', items: [{ kind: 'request', id: 'r3' }] }] }, { kind: 'request', id: 'r4' }]);
+ok('flatten 顺序', JSON.stringify(flat.map((x) => x.req.id)) === JSON.stringify(['r1', 'r2', 'r3', 'r4']));
+ok('flatten 祖先链', flat.find((x) => x.req.id === 'r3').ancestors.length === 2);
+
+const summary = { totalRequests: 2, passedRequests: 1, failedRequests: 1, totalTests: 2, passedTests: 1, failedTests: 1, totalMs: 123, iterations: 1, requestsPerIter: 2, finishedAt: 'now' };
+const results2 = [
+  { iteration: 1, name: 'A', method: 'GET', ok: true, status: 200, durationMs: 10, tests: [{ name: 't1', pass: true, error: '', durationMs: 0 }], error: '' },
+  { iteration: 1, name: 'B', method: 'POST', ok: true, status: 500, durationMs: 20, tests: [{ name: 't2', pass: false, error: '期望 500 等于 200', durationMs: 0 }], error: '' },
+];
+const xml = buildJUnit(results2, summary);
+ok('JUnit 结构', xml.includes('<testsuites') && xml.includes('failures="1"') && xml.includes('t2') && xml.includes('期望 500 等于 200'));
+const html = buildHtmlReport(results2, summary, '报告');
+ok('HTML 报告', html.includes('<table>') && html.includes('A') && html.includes('期望 500 等于 200') && html.includes('✗'));
+
+console.log(fails ? `FAILED ${fails}` : 'ALL PASS');
+process.exit(fails ? 1 : 0);

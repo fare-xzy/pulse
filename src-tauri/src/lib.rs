@@ -1,4 +1,5 @@
 mod http;
+mod mock;
 mod store;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -12,6 +13,9 @@ pub fn run() {
             store::store_save,
             store::data_file_path,
             http::oauth2_token,
+            mock::mock_start,
+            mock::mock_stop,
+            mock::mock_status,
             store::read_text_file,
             store::write_text_file,
         ])

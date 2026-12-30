@@ -87,6 +87,16 @@ export function oauth2Token(args) {
   return invoke('oauth2_token', { args });
 }
 
+export function mockStart(port, routes) {
+  return invoke('mock_start', { port, routes });
+}
+export function mockStop() {
+  return invoke('mock_stop');
+}
+export function mockStatus() {
+  return invoke('mock_status');
+}
+
 /** 通用「保存文件」对话框（不限制后缀，用于导出 HTML/XML 报告） */
 export async function saveTextFileDialog(defaultPath) {
   try {

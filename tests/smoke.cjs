@@ -1,0 +1,168 @@
+// Pulse 前端 jsdom 冒烟：验证 init 渲染、发送请求、响应渲染、保存到集合
+const path = require('path');
+const { JSDOM } = require('/Volumes/EiHei/work/idea/rust/Tool Box/node_modules/jsdom');
+
+const dom = new JSDOM(`<!doctype html><html><body>
+  <div id="app"></div><div id="modal-root"></div><div id="toast-root"></div>
+</body></html>`, { url: 'http://localhost/', pretendToBeVisual: true });
+
+global.window = dom.window;
+global.document = dom.window.document;
+global.Node = dom.window.Node;
+global.navigator = dom.window.navigator;
+global.requestAnimationFrame = (cb) => setTimeout(cb, 0);
+global.btoa = dom.window.btoa.bind(dom.window);
+global.atob = dom.window.atob.bind(dom.window);
+global.TextEncoder = TextEncoder;
+
+const calls = [];
+const storeData = { data: '' };
+window.__TAURI__ = {
+  core: {
+    invoke: async (cmd, args) => {
+      calls.push([cmd, args]);
+      if (cmd === 'store_load') return storeData.data;
+      if (cmd === 'store_save') { storeData.data = args.data; return null; }
+      if (cmd === 'data_file_path') return '/tmp/pulse-data.json';
+      if (cmd === 'send_request') {
+        return {
+          ok: true, status: 200, statusText: 'OK', durationMs: 12, sizeBytes: 27,
+          headers: [['content-type', 'application/json'], ['set-cookie', 'sid=abc; Path=/']],
+          bodyText: '{"hello":"world","n":1}', bodyBase64: '', isText: true,
+          contentType: 'application/json', finalUrl: '', error: null,
+        };
+      }
+      return null;
+    },
+  },
+  clipboardManager: { writeText: async () => {} },
+};
+
+const errors = [];
+dom.window.addEventListener('error', (e) => errors.push(e.message));
+const origErr = console.error;
+console.error = (...a) => { errors.push(a.join(' ')); origErr(...a); };
+
+(async () => {
+  await import('file:///Volumes/EiHei/work/idea/rust/Pulse/src/main.js');
+  await new Promise((r) => setTimeout(r, 120));
+  const d = document;
+  const check = (name, cond) => console.log(`${cond ? 'PASS' : 'FAIL'} ${name}`);
+
+  check('topbar 渲染', !!d.querySelector('.topbar'));
+  check('侧栏 集合/历史 tab', d.querySelectorAll('.side-tab').length === 2);
+  check('示例集合已种入', d.querySelectorAll('.col-head').length === 1);
+  check('默认开了一个 tab', d.querySelectorAll('.tab').length === 1);
+  check('请求栏有 URL 输入', !!d.querySelector('.url-input'));
+  check('sub tabs 5 个(Params/Headers/Body/Auth/脚本)', d.querySelectorAll('.sub-tabs .sub-tab').length === 5);
+
+  // 切到 Params
+  check('初始 req-pane 是 params kv 表', !!d.querySelector('#req-pane .kv'));
+
+  // 模拟填 URL 并发送
+  const urlInput = d.querySelector('.url-input');
+  urlInput.value = 'https://example.com/users?page=1&q=abc';
+  urlInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  const params = d.querySelectorAll('#req-pane .kv-row .kv-key');
+  check('URL query 同步成 2 个 params 行', params.length === 2);
+
+  // 点发送
+  d.querySelector('.send-btn').click();
+  await new Promise((r) => setTimeout(r, 120));
+  const sendCall = calls.find(([c]) => c === 'send_request');
+  check('send_request 被调用', !!sendCall);
+  check('发出去的 url 正确', sendCall && sendCall[1].req.url === 'https://example.com/users?page=1&q=abc');
+  const badge = d.querySelector('.resp-head .badge');
+  check('响应 200 badge', badge && badge.textContent.includes('200'));
+  const code = d.querySelector('.resp-content .code');
+  check('响应 JSON 美化渲染', code && code.textContent.includes('"hello": "world"'));
+  check('JSON 有语法高亮 span', !!d.querySelector('.resp-content .j-key'));
+
+  // 历史多了 1 条
+  const histTab = d.querySelectorAll('.side-tab')[1];
+  histTab.click();
+  check('历史列表 1 条', d.querySelectorAll('.hist-item').length === 1);
+
+  // 保存到集合
+  const activeTab = d.querySelector('.tab');
+  d.querySelector('.save-btn').click();
+  await new Promise((r) => setTimeout(r, 60));
+  const nameInput = d.querySelector('.modal-card .text-input');
+  nameInput.value = '用户列表';
+  const modalBtns = [...d.querySelectorAll('.modal-actions .btn')];
+  modalBtns[modalBtns.length - 1].click();
+  await new Promise((r) => setTimeout(r, 60));
+  check('保存 modal 关闭', !d.querySelector('.modal-overlay'));
+  d.querySelectorAll('.side-tab')[0].click();
+  check('集合下出现 1 个请求项 (示例+1)', d.querySelectorAll('.req-item').length === 3);
+
+  // 导入 Postman 集合（通过 UI 粘贴 JSON）
+  const importBtn = [...d.querySelectorAll('.side-actions .btn')].find((b) => b.textContent === '导入');
+  check('有导入按钮', !!importBtn);
+  importBtn.click();
+  await new Promise((r) => setTimeout(r, 30));
+  const importTa = d.querySelector('.modal-card textarea');
+  importTa.value = JSON.stringify({
+    info: { name: '导入测试' },
+    item: [
+      { name: '分组A', item: [{ name: '查订单', request: { method: 'GET', url: { raw: 'https://api.x.com/orders?id=1' } } }] },
+      { name: '健康检查', request: { method: 'GET', url: 'https://api.x.com/health' } },
+    ],
+    variable: [{ key: 'baseUrl', value: 'https://api.x.com' }],
+  });
+  const importModalBtns = [...d.querySelectorAll('.modal-actions .btn')];
+  importModalBtns[importModalBtns.length - 1].click();
+  await new Promise((r) => setTimeout(r, 60));
+  check('导入后集合 2 个', d.querySelectorAll('.col-head:not(.folder-head)').length === 2);
+  check('导入后出现文件夹节点', d.querySelectorAll('.folder-head').length === 1);
+  check('导入后请求项 5 个 (原3 + 新2)', d.querySelectorAll('.req-item').length === 5);
+  check('导入后环境多了 1 个', document.querySelectorAll('.env-select option, select.env-select option').length >= 2);
+
+  // ---- 新增能力验证：变量作用域 / 动态变量 / cookie jar / auth & body 选项 ----
+  const store = await import('file:///Volumes/EiHei/work/idea/rust/Pulse/src/store.js');
+  store.db.globals.push({ key: 'gvar', value: 'G', enabled: true });
+  const vars = store.activeVars(null);
+  check('全局变量参与解析', vars.gvar === 'G');
+  const dyn = store.interpolate('{{gvar}}-{{$randomInt}}-{{$timestamp}}', vars);
+  check('动态变量 $randomInt/$timestamp 被替换', /^G-\d+-\d{10}$/.test(dyn));
+  check('未知变量保持原样', store.interpolate('{{nope}}', vars) === '{{nope}}');
+
+  const cBefore = store.db.cookies.length;
+  store.storeCookiesFromResponse('https://cookie.test/login', [['set-cookie', 'sid=abc123; Path=/; HttpOnly']]);
+  check('Set-Cookie 存入 cookie 罐', store.db.cookies.length === cBefore + 1 && store.db.cookies.some((c) => c.name === 'sid' && c.domain === 'cookie.test'));
+  check('同域请求带 Cookie 头', store.cookieHeaderFor('https://cookie.test/users') === 'sid=abc123');
+  check('其他域不带 Cookie', store.cookieHeaderFor('https://other.com/') === '');
+
+  // 再发一次请求，确认 Cookie 自动带上
+  const before = calls.length;
+  d.querySelector('.send-btn').click();
+  await new Promise((r) => setTimeout(r, 120));
+  const lastCall = calls.slice(before).find(([c]) => c === 'send_request');
+  check('发送时自动附带 Cookie 头', lastCall && lastCall[1].req.headers.some(([k]) => k.toLowerCase() === 'cookie'));
+
+  // Body 6 种模式 / Auth 5 种选项
+  const subBtns = [...d.querySelectorAll('.sub-tabs .sub-tab')];
+  subBtns.find((b) => b.textContent.startsWith('Body')).click();
+  check('Body 有 6 种模式', d.querySelectorAll('.body-modes .chip').length === 6);
+  [...d.querySelectorAll('.sub-tabs .sub-tab')].find((b) => b.textContent.startsWith('Auth')).click();
+  check('Auth 下拉 5 个选项', d.querySelectorAll('select.auth-type option').length === 5);
+
+  // ---- 脚本 + 断言 ----
+  [...d.querySelectorAll('.sub-tabs .sub-tab')].find((b) => b.textContent.startsWith('脚本')).click();
+  const tas = d.querySelectorAll('.scripts-pane textarea');
+  check('脚本页 2 个文本框', tas.length === 2);
+  tas[1].value = `pm.test('状态码 200', () => pm.response.to.have.status(200));
+pm.test('返回 hello', () => pm.expect(pm.response.json().hello).to.equal('world'));`;
+  tas[1].dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  d.querySelector('.send-btn').click();
+  await new Promise((r) => setTimeout(r, 150));
+  const respTabs = [...d.querySelectorAll('.resp-tabs .sub-tab')].map((b) => b.textContent);
+  check('响应面板出现 测试(2/2) tab', respTabs.some((t) => t.includes('测试 (2/2)')));
+  check('响应头有断言 badge', !!d.querySelector('.resp-head .badge-ok') && [...d.querySelectorAll('.resp-head .badge')].some((b) => b.textContent.includes('断言 2/2')));
+  check('测试列表 2 条全绿', d.querySelectorAll('.tests-pane .test-row.pass').length === 2);
+  check('测试断言列表出现', d.querySelectorAll('.test-row').length === 2);
+
+  check('toast-root 无残留报错', errors.length === 0);
+  if (errors.length) console.log('ERRORS:', errors);
+  console.log('ALL DONE');
+})();

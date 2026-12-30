@@ -1,0 +1,16 @@
+import { toCurl, toFetch, toPython, toJava, toGo } from 'file:///Volumes/EiHei/work/idea/rust/Pulse/src/codegen.js';
+const req = { method: 'POST', url: "https://api.x.com/login?next=1", headers: [['Content-Type', 'application/json'], ['Authorization', 'Bearer T'], ['X-Empty', '']], body: '{"name":"a\'b"}' };
+let fails = 0; const ok = (n, c) => { console.log((c ? 'PASS ' : 'FAIL ') + n); if (!c) fails++; };
+const c = toCurl(req);
+ok('curl 方法+URL', c.startsWith("curl -X POST 'https://api.x.com/login?next=1'"));
+ok('curl 带 header', c.includes("-H 'Content-Type: application/json'") && c.includes("-H 'Authorization: Bearer T'"));
+ok('curl 跳过空值 header', !c.includes('X-Empty'));
+ok('curl body 单引号转义', c.includes("--data-raw '{\"name\":\"a'\\''b\"}'"));
+ok('fetch', toFetch(req).includes('await fetch("https://api.x.com/login?next=1", {') && toFetch(req).includes('body: "{\\"name\\":\\"a\'b\\"}"'));
+ok('python', toPython(req).includes('requests.request("POST", url, headers=headers, data=payload)') && toPython(req).includes('"Content-Type": "application/json"'));
+ok('java', toJava(req).includes('HttpRequest.newBuilder()') && toJava(req).includes('.header("Authorization", "Bearer T")') && toJava(req).includes('BodyPublishers.ofString'));
+ok('go', toGo(req).includes('http.NewRequest("POST", "https://api.x.com/login?next=1", strings.NewReader') && toGo(req).includes('req.Header.Set("Content-Type", "application/json")'));
+const noch = toCurl({ method: 'GET', url: 'http://a/b', headers: [], body: null });
+ok('GET 无 body 不带 data', !noch.includes('--data-raw'));
+console.log(fails ? 'FAILED ' + fails : 'ALL PASS');
+process.exit(fails ? 1 : 0);

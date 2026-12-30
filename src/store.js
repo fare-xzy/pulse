@@ -20,6 +20,7 @@ export function newRequest(partial = {}) {
     auth: { type: 'none', token: '', username: '', password: '' },
     preRequestScript: '',
     testScript: '',
+    examples: [],
     ...partial,
   };
 }

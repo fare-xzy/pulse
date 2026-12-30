@@ -21,6 +21,7 @@ import {
   countRequests,
 } from './store.js';
 import { fromPostman, toPostman } from './postman.js';
+import { fromOpenApi, fromHar, parseCurl } from './importers.js';
 import { runOne, buildRequest } from './run.js';
 import { GENERATORS, toCurl } from './codegen.js';
 import { flattenRequests, parseDataFile, buildJUnit, buildHtmlReport } from './runner.js';
@@ -65,6 +66,7 @@ function recipeOf(draft) {
     auth: draft.auth,
     preRequestScript: draft.preRequestScript || '',
     testScript: draft.testScript || '',
+    examples: draft.examples || [],
   };
 }
 
@@ -167,6 +169,7 @@ function renderCollections(root) {
       h('button', { class: 'btn btn-ghost side-add', title: '导入 Postman 集合 (JSON)', onclick: openImportModal }, '导入'),
       h('button', { class: 'btn btn-ghost side-add', title: '导出为 Postman 集合 (JSON)', onclick: openExportModal }, '导出'),
       h('button', { class: 'btn btn-ghost side-add', title: '批量运行集合 / 导出测试报告 (Runner)', onclick: openRunnerModal }, '运行'),
+      h('button', { class: 'btn btn-ghost side-add', title: '本地 Mock Server（用示例响应起服务）', onclick: openMockModal }, 'Mock'),
     ),
   );
 }
@@ -320,7 +323,7 @@ function openImportModal() {
         toast('读取文件失败: ' + (e && e.message ? e.message : e), 'err');
       }
     } }, '从文件选择 JSON…'),
-    h('div', { class: 'hint' }, '支持 Postman Collection v2.0 / v2.1 导出的 JSON：文件夹、请求、查询参数、请求头、请求体、Bearer/Basic/API Key 鉴权、集合变量（会建同名环境）。'),
+    h('div', { class: 'hint' }, '支持：Postman Collection v2.0/v2.1 JSON、OpenAPI 3 / Swagger JSON、HAR 抓包 JSON、cURL 命令（直接贴文本）。自动识别格式。'),
     ta,
     h('div', { class: 'modal-actions' },
       h('button', { class: 'btn', onclick: closeModal }, '取消'),
@@ -330,20 +333,14 @@ function openImportModal() {
   openModal('导入 Postman 集合', content, { width: 560 });
 }
 
-function doImportPostman(text) {
-  if (!text || !text.trim()) { toast('内容为空', 'err'); return; }
-  let json;
-  try { json = JSON.parse(text); } catch (e) { toast('JSON 解析失败: ' + e.message, 'err'); return; }
-  let parsed;
-  try { parsed = fromPostman(json); } catch (e) { toast(e.message || '导入失败', 'err'); return; }
-
-  const name = uniqueName(parsed.name, db.collections);
-  const col = { id: uid(), name, description: parsed.description || '', items: parsed.items };
+function addImportedCollection(name, items, variables = [], warnings = null) {
+  const colName = uniqueName(name, db.collections);
+  const col = { id: uid(), name: colName, description: '', items };
   db.collections.push(col);
   state.expanded.add(col.id);
-  expandFolders(parsed.items);
-  if (parsed.variables.length) {
-    const env = { id: uid(), name: uniqueName(name + ' 变量', db.environments), vars: parsed.variables };
+  expandFolders(items);
+  if (variables && variables.length) {
+    const env = { id: uid(), name: uniqueName(colName + ' 变量', db.environments), vars: variables };
     db.environments.push(env);
     if (!db.activeEnvId) db.activeEnvId = env.id;
     renderEnvSelect();
@@ -351,14 +348,136 @@ function doImportPostman(text) {
   scheduleSave();
   renderSidebar();
   closeModal();
-
   const n = countRequests(col.items);
   const notes = [];
-  const w = parsed.warnings;
-  if (w.scripts) notes.push(`${w.scripts} 个脚本已忽略（脚本支持在下一阶段）`);
-  if (w.files) notes.push(`${w.files} 个文件上传项已忽略`);
-  if (w.badAuth) notes.push(`${w.badAuth} 个认证类型暂不支持`);
-  toast(`已导入「${name}」：${n} 个请求` + (notes.length ? '（' + notes.join('；') + '）' : ''), notes.length ? '' : '');
+  if (warnings) {
+    if (warnings.scripts) notes.push(`${warnings.scripts} 个脚本已忽略`);
+    if (warnings.files) notes.push(`${warnings.files} 个文件上传项已忽略`);
+    if (warnings.badAuth) notes.push(`${warnings.badAuth} 个认证类型暂不支持`);
+  }
+  toast(`已导入「${colName}」：${n} 个请求` + (notes.length ? '（' + notes.join('；') + '）' : ''));
+}
+
+function doImportPostman(text) {
+  if (!text || !text.trim()) { toast('内容为空', 'err'); return; }
+  const raw = text.trim();
+
+  // cURL 命令
+  if (/^curl(\s|$)/i.test(raw)) {
+    try {
+      const r = parseCurl(raw);
+      addImportedCollection(r.name, r.items);
+    } catch (e) {
+      toast(e.message || 'cURL 解析失败', 'err');
+    }
+    return;
+  }
+
+  let json;
+  try { json = JSON.parse(raw); } catch (e) { toast('JSON 解析失败: ' + e.message, 'err'); return; }
+
+  // HAR
+  if (json && json.log && Array.isArray(json.log.entries)) {
+    try {
+      const r = fromHar(json);
+      if (!r.items.length) throw new Error('HAR 里没有请求');
+      addImportedCollection(r.name, r.items);
+    } catch (e) {
+      toast('HAR 导入失败: ' + (e.message || e), 'err');
+    }
+    return;
+  }
+
+  // OpenAPI / Swagger
+  if (json && (json.openapi || json.swagger)) {
+    try {
+      const r = fromOpenApi(json);
+      if (!r.items.length) throw new Error('没解析到任何接口');
+      addImportedCollection(r.name, r.items);
+    } catch (e) {
+      toast('OpenAPI 导入失败: ' + (e.message || e), 'err');
+    }
+    return;
+  }
+
+  // Postman Collection
+  let parsed;
+  try { parsed = fromPostman(json); } catch (e) { toast(e.message || '导入失败', 'err'); return; }
+  addImportedCollection(parsed.name, parsed.items, parsed.variables, parsed.warnings);
+}
+
+function openMockModal() {
+  if (!db.collections.length) { toast('还没有集合', 'err'); return; }
+  const colSel = h('select', { class: 'text-input' }, db.collections.map((c) => h('option', { value: c.id }, c.name)));
+  const portIn = h('input', { class: 'text-input', type: 'number', min: '1024', max: '65535' });
+  portIn.value = '8765';
+  const statusEl = h('div', { class: 'hint' }, '未启动');
+  const routesEl = h('div', { class: 'hint' });
+
+  const refresh = async () => {
+    try {
+      const st = await api.mockStatus();
+      if (st && st.running) {
+        statusEl.textContent = `运行中：http://127.0.0.1:${st.port} · 路由 ${st.routes} 条 · 已收到 ${st.hits} 次请求`;
+        statusEl.style.color = 'var(--green)';
+      } else {
+        statusEl.textContent = '未启动';
+        statusEl.style.color = '';
+      }
+    } catch (e) { /* ignore */ }
+  };
+
+  const collectRoutes = () => {
+    const col = db.collections.find((c) => c.id === colSel.value);
+    if (!col) return [];
+    const vs = activeVars(col.id);
+    const out = [];
+    for (const { req } of flattenRequests(col.items)) {
+      const ex = (req.examples || [])[0];
+      if (!ex) continue;
+      let path = '/';
+      try {
+        const u = new URL(interpolate(req.url || '', vs).replace(/^[a-z][a-z0-9+.-]*:\/\//i, 'http://x'));
+        path = u.pathname || '/';
+      } catch { /* keep */ }
+      out.push({ method: req.method || 'GET', path, status: ex.status || 200, headers: ex.headers || [], body: ex.body || '' });
+    }
+    return out;
+  };
+
+  const preview = () => {
+    const routes = collectRoutes();
+    routesEl.textContent = routes.length
+      ? '将 mock 的路由：' + routes.map((r) => `${r.method} ${r.path}`).join('，')
+      : '这个集合里还没有「示例响应」—— 先在响应区点「存为示例」（并保存请求），再回来启动 Mock。';
+  };
+  colSel.addEventListener('change', preview);
+
+  const content = h('div', { class: 'form-col' },
+    h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '集合'), colSel),
+    h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '端口'), portIn),
+    routesEl,
+    h('div', { class: 'field-row' },
+      h('button', { class: 'btn btn-primary', onclick: async () => {
+        const routes = collectRoutes();
+        if (!routes.length) { toast('没有可 mock 的路由（先给请求存示例响应并保存）', 'err'); return; }
+        try {
+          const st = await api.mockStart(Math.max(1024, Number(portIn.value) || 8765), routes);
+          toast(`Mock 已启动: http://127.0.0.1:${st.port}（${st.routes} 条路由）`);
+          await refresh();
+        } catch (e) {
+          toast('启动失败: ' + (e && e.message ? e.message : e), 'err');
+        }
+      } }, '启动 Mock'),
+      h('button', { class: 'btn', onclick: async () => { await api.mockStop(); toast('Mock 已停止'); await refresh(); } }, '停止'),
+      h('button', { class: 'btn btn-ghost', onclick: () => refresh() }, '刷新状态'),
+    ),
+    statusEl,
+    h('div', { class: 'hint' }, 'Mock Server 用集合里每个请求的第一个「示例」作为返回；路径支持 {id} / :id 模板，没匹配上返回 404 JSON。只监听 127.0.0.1。'),
+  );
+  preview();
+  refresh();
+  openModal('Mock Server', content, { width: 620 });
 }
 
 function openExportModal() {
@@ -1125,6 +1244,12 @@ function renderRespBody(r, tab) {
       ? h('button', { class: 'chip' + (tab.pretty ? ' active' : ''), onclick: () => { tab.pretty = !tab.pretty; refreshResponse(tab); } }, tab.pretty ? '已美化' : '已原始')
       : null,
     h('button', { class: 'btn btn-ghost', onclick: async () => { if (await api.copyText(text)) toast('已复制响应体'); } }, '复制'),
+    h('button', { class: 'btn btn-ghost', title: '存为示例响应（Mock Server 用）', onclick: () => {
+      if (!Array.isArray(tab.draft.examples)) tab.draft.examples = [];
+      tab.draft.examples.push({ name: `示例 ${tab.draft.examples.length + 1}`, status: r.status, headers: (r.headers || []).filter(([k]) => /^content-type$/i.test(k)), body: r.bodyText || '' });
+      toast(`已存为示例（共 ${tab.draft.examples.length} 个）；保存请求后 Mock Server 可用`);
+      renderTabs();
+    } }, '存为示例'),
     h('button', { class: 'btn btn-ghost', onclick: async () => {
       let built = tab.lastBuilt;
       if (!built) built = await buildRequest(tab.draft, { ...activeVars(tab.collectionId), ...(tab.localVars || {}) });
