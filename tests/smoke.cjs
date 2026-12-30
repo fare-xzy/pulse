@@ -47,7 +47,8 @@ console.error = (...a) => { errors.push(a.join(' ')); origErr(...a); };
   await import('file:///Volumes/EiHei/work/idea/rust/Pulse/src/main.js');
   await new Promise((r) => setTimeout(r, 120));
   const d = document;
-  const check = (name, cond) => console.log(`${cond ? 'PASS' : 'FAIL'} ${name}`);
+  let failCount = 0;
+  const check = (name, cond) => { console.log(`${cond ? 'PASS' : 'FAIL'} ${name}`); if (!cond) failCount++; };
 
   check('topbar 渲染', !!d.querySelector('.topbar'));
   check('侧栏 集合/历史 tab', d.querySelectorAll('.side-tab').length === 2);
@@ -162,7 +163,40 @@ pm.test('返回 hello', () => pm.expect(pm.response.json().hello).to.equal('worl
   check('测试列表 2 条全绿', d.querySelectorAll('.tests-pane .test-row.pass').length === 2);
   check('测试断言列表出现', d.querySelectorAll('.test-row').length === 2);
 
+  // ---- 侧栏搜索 ----
+  const searchEl = d.querySelector('.side-search');
+  check('侧栏有搜索框', !!searchEl);
+  searchEl.value = '健康';
+  searchEl.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 20));
+  check('搜索命中 1 条', d.querySelectorAll('.search-item').length === 1 && d.querySelector('.search-item').textContent.includes('健康检查'));
+  const searchEl2 = d.querySelector('.side-search');
+  searchEl2.value = '';
+  searchEl2.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 20));
+  check('清空搜索恢复集合树', d.querySelectorAll('.col-head').length >= 2);
+
+  // ---- 定时监控 ----
+  const monBtn = [...d.querySelectorAll('.side-actions .btn')].find((b) => b.textContent === '定时');
+  check('有定时按钮', !!monBtn);
+  monBtn.click();
+  await new Promise((r) => setTimeout(r, 30));
+  const newMonBtn = [...d.querySelectorAll('.monitor-modal .btn')].find((b) => b.textContent === '新建监控');
+  check('监控弹窗有新建按钮', !!newMonBtn);
+  newMonBtn.click();
+  await new Promise((r) => setTimeout(r, 30));
+  check('监控列表 1 条', d.querySelectorAll('.monitor-row').length === 1);
+  const runNow = [...d.querySelectorAll('.monitor-row .btn')].find((b) => b.textContent === '立即运行');
+  const beforeCalls = calls.filter(([c]) => c === 'send_request').length;
+  runNow.click();
+  await new Promise((r) => setTimeout(r, 200));
+  const afterCalls = calls.filter(([c]) => c === 'send_request').length;
+  check('立即运行发了集合里的请求', afterCalls > beforeCalls + 1);
+  check('监控结果显示通过', ((d.querySelector('.monitor-last') || {}).textContent || '').includes('通过'));
+  d.querySelector('.modal-head .icon-btn').click();
+
   check('toast-root 无残留报错', errors.length === 0);
   if (errors.length) console.log('ERRORS:', errors);
-  console.log('ALL DONE');
+  console.log(failCount ? `FAILED ${failCount}` : 'ALL DONE');
+  process.exit(failCount ? 1 : 0);
 })();

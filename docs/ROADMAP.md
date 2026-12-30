@@ -68,7 +68,7 @@
 | 5 | ✅ Cookie Jar：响应 Set-Cookie 自动存 → 同域请求自动带（设置里可查看/清空） | 登录态接口必用 | S |
 | 6 | 🟡 请求设置：✅ 超时/重定向/TLS 校验/代理 ／ HTTP 版本·mTLS ⬜ | 内网/自签/https 接口场景 | S |
 | 7 | 🟡 响应增强：✅ 复制为 cURL、查找(mark 高亮+计数)、保存到文件 ／ Example·XML/HTML 预览 ⬜ | 日常高频 | M |
-| 8 | 🟡 集合文件夹层级（可嵌套）✅ ／ 搜索·拖拽排序 ⬜ ／ 描述 | 集合一大就乱 | M |
+| 8 | 🟡 集合文件夹层级 ✅ ／ 搜索 ✅ ／ 拖拽排序 ⬜ ／ 描述 ✅ | 集合一大就乱 | M |
 | 9 | ✅ 代码生成：cURL / Java 11 / Python requests / Go / JS fetch（自动替换变量+鉴权头） | 研发拿来直接贴代码 | S |
 | 10 | 深/浅色主题 + 界面细节打磨 | 体验 | S |
 
@@ -85,7 +85,7 @@
 |---|---|---|---|
 | 1 | CLI：`pulse run collection.json` | Rust 独立二进制复用 reqwest；脚本引擎嵌 quickjs/boa（不依赖 Node） | L |
 | 2 | ✅ 本地 Mock Server | 按「示例响应」起本地 HTTP 服务，路径模板 {id} 匹配，命中统计 | M |
-| 3 | 定时 Monitor | 本地 cron + 通知/Webhook | M |
+| 3 | 🟡 定时 Monitor：✅ 应用内定时跑集合（间隔分钟、启停、立即运行、最近结果）/ 通知·Webhook ⬜ | | M |
 | 4 | 🟡 更多导入：✅ OpenAPI 3 / Swagger、✅ HAR、✅ cURL ／ Insomnia·.env ⬜ | | M |
 | 5 | 简化版 Flows（请求链 + 提取变量）+ GraphQL | | M/L |
 | 6 | 多协议：WebSocket / gRPC | | L |
@@ -127,3 +127,6 @@
 - ✅ P1-7 部分「存为示例」（响应区按钮 → examples 落进请求，Mock 用）
 - ✅ P3-4 部分: OpenAPI 3/Swagger、HAR（含示例响应）、cURL 命令导入（自动识别格式）
 - ✅ 测试脚本落进 repo `tests/`（smoke + script + codegen + import）
+- ✅ P1-8 部分: 侧栏搜索（跨集合按名称/URL/方法过滤，扁平展示）
+- ✅ P1-7 部分: HTML 响应「预览」tab（沙箱 iframe srcdoc）
+- ✅ P3-3 部分: 定时 Monitor（db.monitors + 前端 20s tick + 立即运行 + 最近结果/历史，应用打开期间生效）

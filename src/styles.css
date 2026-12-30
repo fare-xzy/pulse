@@ -442,3 +442,22 @@ input, select, textarea { font-family: inherit; font-size: inherit; color: var(-
 mark { background: #ffe58f; color: #111; border-radius: 2px; padding: 0 1px; }
 .codegen-pre { max-height: 48vh; white-space: pre; }
 .code-btn { padding: 0 10px; }
+
+/* 侧栏搜索 */
+.side-search { width: 100%; height: 26px; padding: 0 8px; margin-bottom: 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--panel-2); font-size: 12px; }
+.search-col { font-size: 10.5px; color: var(--muted); max-width: 70px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* HTML 预览 */
+.resp-preview { display: flex; flex-direction: column; gap: 6px; }
+.resp-iframe { width: 100%; height: 56vh; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
+
+/* 定时监控 */
+.monitor-modal { gap: 10px; }
+.monitor-list { display: flex; flex-direction: column; gap: 4px; max-height: 300px; overflow: auto; }
+.monitor-row { display: flex; align-items: center; gap: 8px; padding: 5px 6px; border: 1px solid var(--border-2); border-radius: 6px; }
+.monitor-name { flex: 0 0 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.monitor-interval { flex: 0 0 64px !important; max-width: 64px; }
+.monitor-last { flex: 1; font-size: 11.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.monitor-last.ok { color: var(--green); }
+.monitor-last.bad { color: var(--red); }
+.monitor-last.muted { color: var(--muted); }

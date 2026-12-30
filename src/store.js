@@ -32,6 +32,7 @@ export const db = {
   activeEnvId: null,
   history: [], // [{id, ts, method, url, status, ok, durationMs, request}]
   cookies: [], // [{name, value, domain, path, expires}]
+  monitors: [], // [{id, name, collectionId, intervalMin, enabled, lastRunAt, lastStatus, lastMsg, history}]
   settings: { timeoutMs: 60000, followRedirects: true, verifyTls: true, proxy: '' },
 };
 

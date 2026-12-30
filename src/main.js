@@ -33,6 +33,7 @@ const state = {
   activeTabId: null,
   sidebarTab: 'collections',
   expanded: new Set(),
+  sideQuery: '',
 };
 
 // ---------------------------------------------------------------- 工具
@@ -144,9 +145,47 @@ function renderSidebar() {
   if (state.sidebarTab === 'collections') renderCollections(body);
   else renderHistory(body);
   s.append(bar, body);
+  // 搜索框重绘后保持焦点和光标位置
+  const searchEl = s.querySelector('.side-search');
+  if (searchEl && state.sidebarFocusSearch) {
+    searchEl.focus();
+    try { searchEl.setSelectionRange(searchEl.value.length, searchEl.value.length); } catch { /* ignore */ }
+  }
+  state.sidebarFocusSearch = false;
 }
 
 function renderCollections(root) {
+  const searchIn = h('input', { class: 'side-search', placeholder: '搜索请求（名称 / URL）…', spellcheck: 'false' });
+  searchIn.value = state.sideQuery || '';
+  searchIn.addEventListener('input', () => {
+    state.sideQuery = searchIn.value;
+    state.sidebarFocusSearch = true;
+    renderSidebar();
+  });
+  root.append(searchIn);
+
+  // 有搜索词：跨集合扁平列出匹配的请求
+  const q = (state.sideQuery || '').trim().toLowerCase();
+  if (q) {
+    let count = 0;
+    for (const col of db.collections) {
+      for (const { req } of flattenRequests(col.items)) {
+        const hay = `${req.name || ''} ${req.url || ''} ${req.method || ''}`.toLowerCase();
+        if (!hay.includes(q)) continue;
+        count += 1;
+        root.append(
+          h('div', { class: 'req-item search-item', title: req.url || '', onclick: () => openFromCollection(col.id, req) },
+            methodBadge(req.method),
+            h('span', { class: 'req-name' }, req.name || req.url || '未命名'),
+            h('span', { class: 'search-col' }, col.name),
+          ),
+        );
+      }
+    }
+    if (!count) root.append(h('div', { class: 'empty-hint' }, '没有匹配的请求'));
+    return;
+  }
+
   if (!db.collections.length) {
     root.append(h('div', { class: 'empty-hint' }, '还没有集合。可以「导入」Postman 集合，或用「保存到集合」把自己的请求存起来。'));
   }
@@ -170,6 +209,7 @@ function renderCollections(root) {
       h('button', { class: 'btn btn-ghost side-add', title: '导出为 Postman 集合 (JSON)', onclick: openExportModal }, '导出'),
       h('button', { class: 'btn btn-ghost side-add', title: '批量运行集合 / 导出测试报告 (Runner)', onclick: openRunnerModal }, '运行'),
       h('button', { class: 'btn btn-ghost side-add', title: '本地 Mock Server（用示例响应起服务）', onclick: openMockModal }, 'Mock'),
+      h('button', { class: 'btn btn-ghost side-add', title: '定时监控（按间隔跑集合断言）', onclick: openMonitorModal }, '定时'),
     ),
   );
 }
@@ -1125,9 +1165,12 @@ function renderResponse(tab) {
   if (tests.length) tabDefs.push(['tests', `测试 (${passed}/${tests.length})`]);
   tabDefs.push(['body', '响应体'], ['headers', `响应头 (${(r.headers || []).length})`]);
   if (cookies.length) tabDefs.push(['cookies', `Cookies (${cookies.length})`]);
+  const isHtml = /text\/html/i.test(r.contentType || '');
+  if (isHtml) tabDefs.push(['preview', '预览']);
   let rt = tab.respTab || 'body';
   if (rt === 'cookies' && !cookies.length) rt = 'body';
   if (rt === 'tests' && !tests.length) rt = 'body';
+  if (rt === 'preview' && !isHtml) rt = 'body';
 
   const testBadge = tests.length
     ? h('span', { class: 'badge ' + (passed === tests.length ? 'badge-ok' : 'badge-err') }, `断言 ${passed}/${tests.length}`)
@@ -1153,6 +1196,7 @@ function renderResponse(tab) {
 
   let content;
   if (rt === 'tests') content = renderTests(tab);
+  else if (rt === 'preview') content = renderRespPreview(r);
   else if (rt === 'headers') content = renderRespHeaders(r);
   else if (rt === 'cookies') content = renderRespCookies(cookies);
   else content = renderRespBody(r, tab);
@@ -1290,6 +1334,15 @@ function openCodeModal(tab) {
       h('div', { class: 'hint' }, '生成前会自动替换 {{变量}} 并补上鉴权头 / Cookie / Content-Type。'),
     ), { width: 760 });
   }).catch((e) => toast('生成失败: ' + (e && e.message ? e.message : e), 'err'));
+}
+
+function renderRespPreview(r) {
+  const frame = h('iframe', { class: 'resp-iframe', sandbox: 'allow-scripts allow-forms' });
+  frame.setAttribute('srcdoc', r.bodyText || '');
+  return h('div', { class: 'resp-preview' },
+    h('div', { class: 'hint' }, '沙箱 iframe 预览（HTML 里的脚本能跑，但拿不到 Tauri 能力）'),
+    frame,
+  );
 }
 
 function renderRespHeaders(r) {
@@ -1606,6 +1659,143 @@ function openRunnerModal() {
   openModal('集合运行 · Collection Runner', content, { width: 860 });
 }
 
+// ---------------------------------------------------------------- 定时监控（Monitor）
+
+let monitorTimer = null;
+
+async function runMonitor(m) {
+  if (m._running) return;
+  m._running = true;
+  try {
+    const col = db.collections.find((c) => c.id === m.collectionId);
+    if (!col) {
+      m.lastStatus = 'fail';
+      m.lastMsg = '集合不存在';
+      m.lastRunAt = Date.now();
+      scheduleSave();
+      return;
+    }
+    const flat = flattenRequests(col.items);
+    const t0 = Date.now();
+    let passed = 0;
+    let testsTotal = 0;
+    let testsPassed = 0;
+    for (const { req } of flat) {
+      const out = await runOne({ draft: req, collectionId: col.id, requestId: req.id, localVars: {}, iteration: 1, requestName: req.name });
+      const resp = out.response || { ok: false, status: 0, error: out.error || '未发送', durationMs: 0 };
+      const tests = out.testResults || [];
+      const ok = !!resp.ok && !tests.some((t) => !t.pass);
+      if (ok) passed += 1;
+      testsTotal += tests.length;
+      testsPassed += tests.filter((t) => t.pass).length;
+    }
+    const total = flat.length;
+    const failed = total - passed;
+    m.lastRunAt = Date.now();
+    m.lastStatus = failed ? 'fail' : 'ok';
+    m.lastMsg = `${passed}/${total} 请求通过` + (testsTotal ? `，断言 ${testsPassed}/${testsTotal}` : '');
+    if (!Array.isArray(m.history)) m.history = [];
+    m.history.unshift({ ts: m.lastRunAt, total, passed, failed, testsTotal, testsPassed, ms: Date.now() - t0 });
+    if (m.history.length > 30) m.history.length = 30;
+    scheduleSave();
+    if (failed) toast(`监控「${m.name}」失败: ${m.lastMsg}`, 'err');
+    if (state.monitorModalRefresh) state.monitorModalRefresh();
+  } catch (e) {
+    m.lastStatus = 'fail';
+    m.lastMsg = '运行出错: ' + (e && e.message ? e.message : e);
+    m.lastRunAt = Date.now();
+    scheduleSave();
+  } finally {
+    m._running = false;
+  }
+}
+
+function monitorTick() {
+  const now = Date.now();
+  for (const m of db.monitors || []) {
+    if (!m.enabled) continue;
+    const interval = Math.max(1, Number(m.intervalMin) || 5) * 60000;
+    if (now - (m.lastRunAt || 0) >= interval) runMonitor(m);
+  }
+}
+
+function openMonitorModal() {
+  if (!db.collections.length) { toast('还没有集合', 'err'); return; }
+  const listWrap = h('div', { class: 'monitor-list' });
+
+  const renderList = () => {
+    listWrap.innerHTML = '';
+    if (!db.monitors.length) {
+      listWrap.append(h('div', { class: 'empty-hint' }, '还没有定时监控。在下面选一个集合 + 间隔，点「新建监控」。'));
+      return;
+    }
+    for (const m of db.monitors) {
+      const col = db.collections.find((c) => c.id === m.collectionId);
+      const cb = h('input', { type: 'checkbox', title: '启用' });
+      cb.checked = !!m.enabled;
+      cb.addEventListener('change', () => {
+        m.enabled = cb.checked;
+        if (cb.checked) m.lastRunAt = Date.now(); // 启用后先等一个间隔
+        scheduleSave();
+        renderList();
+      });
+      const intervalIn = h('input', { class: 'text-input monitor-interval', type: 'number', min: '1' });
+      intervalIn.value = String(m.intervalMin || 5);
+      intervalIn.addEventListener('input', () => { m.intervalMin = Math.max(1, Number(intervalIn.value) || 5); scheduleSave(); });
+      const stCls = m.lastStatus === 'ok' ? 'ok' : m.lastStatus === 'fail' ? 'bad' : 'muted';
+      const lastText = m.lastRunAt
+        ? `${new Date(m.lastRunAt).toLocaleTimeString()} · ${m.lastMsg || ''}`
+        : '还没运行过';
+      listWrap.append(h('div', { class: 'monitor-row' },
+        cb,
+        h('span', { class: 'monitor-name', title: col ? col.name : '集合已删除' }, m.name || (col ? col.name : '（集合已删除）')),
+        intervalIn,
+        h('span', { class: 'hint' }, '分钟'),
+        h('span', { class: 'monitor-last ' + stCls }, lastText),
+        h('button', { class: 'btn', onclick: async () => { await runMonitor(m); renderList(); } }, '立即运行'),
+        h('button', { class: 'icon-btn', title: '删除', onclick: () => { db.monitors = db.monitors.filter((x) => x.id !== m.id); scheduleSave(); renderList(); } }, '✕'),
+      ));
+    }
+  };
+
+  const colSel = h('select', { class: 'text-input' }, db.collections.map((c) => h('option', { value: c.id }, c.name)));
+  const newInterval = h('input', { class: 'text-input monitor-interval', type: 'number', min: '1' });
+  newInterval.value = '5';
+
+  const content = h('div', { class: 'form-col monitor-modal' },
+    listWrap,
+    h('div', { class: 'field-row' },
+      h('span', { class: 'field-label' }, '新建监控'),
+      colSel,
+      newInterval,
+      h('span', { class: 'hint' }, '分钟'),
+      h('button', { class: 'btn btn-primary', onclick: () => {
+        const col = db.collections.find((c) => c.id === colSel.value);
+        if (!col) return;
+        db.monitors.push({
+          id: uid(),
+          name: col.name,
+          collectionId: col.id,
+          intervalMin: Math.max(1, Number(newInterval.value) || 5),
+          enabled: true,
+          lastRunAt: Date.now(),
+          lastStatus: 'never',
+          lastMsg: '',
+          history: [],
+        });
+        scheduleSave();
+        renderList();
+        toast('已新建监控：' + col.name);
+      } }, '新建监控'),
+    ),
+    h('div', { class: 'hint' }, '定时监控在 Pulse 打开期间生效（每 20 秒检查一次是否到点）；跑的是整个集合：前置脚本 → 发送 → 断言。失败会弹 toast。'),
+  );
+
+  state.monitorModalRefresh = renderList;
+  renderList();
+  openModal('定时监控 Monitor', content, { width: 760 });
+}
+
 // ---------------------------------------------------------------- 环境变量
 
 const GLOBAL_ID = '__global__';
@@ -1777,6 +1967,7 @@ export function closeModal() {
   const root = document.getElementById('modal-root');
   if (root) root.innerHTML = '';
   document.removeEventListener('keydown', escClose);
+  state.monitorModalRefresh = null;
 }
 
 // ---------------------------------------------------------------- 快捷键 & 启动
@@ -1820,6 +2011,7 @@ function seedIfEmpty() {
 
 async function init() {
   await loadDb();
+  if (!Array.isArray(db.monitors)) db.monitors = [];
   seedIfEmpty();
   buildShell();
   state.expanded.add(db.collections[0]?.id);
@@ -1828,6 +2020,8 @@ async function init() {
   if (!state.tabs.length) newTab();
   document.addEventListener('keydown', onGlobalKey);
   window.addEventListener('error', (e) => console.error('[pulse] 运行时错误', e.message));
+  if (monitorTimer) clearInterval(monitorTimer);
+  monitorTimer = setInterval(monitorTick, 20000);
 }
 
 init().catch((e) => {
