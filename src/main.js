@@ -1094,7 +1094,7 @@ function renderAuthPane(tab) {
   tab.draft.auth = a;
   const wrap = h('div', { class: 'auth-pane' });
   const sel = h('select', { class: 'auth-type' },
-    [['inherit', '继承集合'], ['none', '无'], ['bearer', 'Bearer Token'], ['basic', 'Basic 认证'], ['apikey', 'API Key'], ['oauth2', 'OAuth2 客户端凭证']].map(([v, l]) => h('option', { value: v }, l)));
+    [['inherit', '继承集合'], ['none', '无'], ['bearer', 'Bearer Token'], ['basic', 'Basic 认证'], ['digest', 'Digest 认证'], ['apikey', 'API Key'], ['oauth2', 'OAuth2 客户端凭证']].map(([v, l]) => h('option', { value: v }, l)));
   sel.value = a.type || 'none';
   sel.addEventListener('change', () => { a.type = sel.value; refreshSubtabs(tab); });
   wrap.append(h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '认证方式'), sel));
@@ -1122,6 +1122,16 @@ function renderAuthPane(tab) {
       h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '用户名'), u),
       h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '密码'), p),
       h('div', { class: 'hint' }, '发送时自动加请求头：Authorization: Basic base64(user:pass)'),
+    );
+  } else if (a.type === 'digest') {
+    const u = h('input', { class: 'text-input', placeholder: '用户名', spellcheck: 'false', oninput: (e) => { a.username = e.target.value; } });
+    u.value = a.username || '';
+    const p = h('input', { class: 'text-input', placeholder: '密码', type: 'password', oninput: (e) => { a.password = e.target.value; } });
+    p.value = a.password || '';
+    wrap.append(
+      h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '用户名'), u),
+      h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '密码'), p),
+      h('div', { class: 'hint' }, '先发一次无鉴权请求，收到 401 的 WWW-Authenticate 挑战后自动按 MD5 挑战-响应重发（支持 qop=auth / 无 qop）。'),
     );
   } else if (a.type === 'apikey') {
     k_init(a);

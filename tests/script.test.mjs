@@ -111,6 +111,11 @@ const out2 = await runOne({ draft: mkDraft({ type: 'none' }), collectionId: 'cAu
 ok('auth none → 不带 Authorization', out2.built && !out2.built.headers.some(([k]) => /authorization/i.test(k)));
 const out3 = await runOne({ draft: mkDraft({ type: 'inherit' }), collectionId: null, localVars: {} });
 ok('无集合时 inherit = none', out3.built && !out3.built.headers.some(([k]) => /authorization/i.test(k)));
+// ---- 6.5 Digest：只传账密给后端，不直接加 Authorization ----
+const { buildRequest: br1 } = await import('file:///Volumes/EiHei/work/idea/rust/Pulse/src/run.js');
+const dg = await br1({ method: 'GET', url: 'https://x.test/pr', headers: [], bodyMode: 'none', auth: { type: 'digest', username: 'u', password: 'p' } }, {});
+ok('Digest → built.digest 且不自加 Authorization', dg.digest && dg.digest.username === 'u' && dg.digest.password === 'p' && !dg.headers.some(([k]) => /authorization/i.test(k)));
+
 // ---- 7. GraphQL 组装 + Postman graphql 往返 ----
 const { buildRequest } = await import('file:///Volumes/EiHei/work/idea/rust/Pulse/src/run.js');
 const gq = await buildRequest({ method: 'POST', url: 'https://x.test/graphql', headers: [], bodyMode: 'graphql', graphqlQuery: 'query { me { id } }', graphqlVariables: '{"a":1}' }, {});

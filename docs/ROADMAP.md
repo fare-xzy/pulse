@@ -63,7 +63,7 @@
 |---|---|---|---|
 | 1 | ✅ **导入/导出 Postman Collection v2.1** | 迁移门槛归零，老大的 Postman 数据能直接搬进来 | M |
 | 2 | ✅ Body 补齐：multipart（含文件上传）、binary、raw 任意类型 | 现在发不了文件上传接口 | M |
-| 3 | 🟡 Auth 扩充：✅ API Key(header/query)、✅ OAuth2 客户端凭证（token 自动缓存）／ Digest·授权码 ⬜ | 真实接口鉴权不止 Bearer/Basic | M |
+| 3 | 🟡 Auth 扩充：✅ API Key、✅ OAuth2 客户端凭证、✅ Digest（Rust 401 挑战-响应 MD5 重发，qop=auth/无 qop）／ OAuth2 授权码 ⬜ | 真实接口鉴权不止 Bearer/Basic | M |
 | 4 | ✅ 变量体系：全局/集合/环境 作用域解析 + 动态变量 + 局部变量(pm.variables/数据行) + 集合级 auth 继承（请求 auth 选「继承集合」） | M |
 | 5 | ✅ Cookie Jar：响应 Set-Cookie 自动存 → 同域请求自动带（设置里可查看/清空） | 登录态接口必用 | S |
 | 6 | 🟡 请求设置：✅ 超时/重定向/TLS 校验/代理 ／ HTTP 版本·mTLS ⬜ | 内网/自签/https 接口场景 | S |
@@ -138,3 +138,4 @@
 - ✅ GraphQL 请求体（Query / Variables 两个框，非法 JSON 报错；Postman graphql 模式往返；buildRequest 抛错时 runOne 返回 aborted 而不是崩）
 - ✅ 请求头「批量编辑（文本）」：每行 `Key: Value`，`#` 注释，切回表格
 - ✅ Cookie Jar 管理：设置里列出每条 cookie（名/值/域）+ 单条删除
+- ✅ P1-3 Digest 认证：前端 auth 类型 digest（账密，变量替换）→ `built.digest` → 后端 `send_inner` 收到 401 + `WWW-Authenticate: Digest` 后 `parse_digest_challenge` / `build_digest_auth` 重发一次（md5 crate，离线缓存里有）；Rust 3 条单测（401→200 成功、挑战解析、无 digest 保持 401）。CLI 明确不支持 digest。

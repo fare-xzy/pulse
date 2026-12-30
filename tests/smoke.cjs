@@ -168,7 +168,7 @@ console.error = (...a) => { errors.push(a.join(' ')); origErr(...a); };
   check('切回表格显示 2 行', d.querySelectorAll('#req-pane .kv-row').length === 2);
   [...d.querySelectorAll('.sub-tabs .sub-tab')].find((b) => b.textContent.startsWith('Body')).click();
   [...d.querySelectorAll('.sub-tabs .sub-tab')].find((b) => b.textContent.startsWith('Auth')).click();
-  check('Auth 下拉 6 个选项(含继承集合)', d.querySelectorAll('select.auth-type option').length === 6);
+  check('Auth 下拉 7 个选项(含继承集合/Digest)', d.querySelectorAll('select.auth-type option').length === 7);
 
   // ---- 脚本 + 断言 ----
   [...d.querySelectorAll('.sub-tabs .sub-tab')].find((b) => b.textContent.startsWith('脚本')).click();

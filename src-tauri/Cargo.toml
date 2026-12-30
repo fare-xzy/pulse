@@ -21,6 +21,8 @@ serde_json = "1"
 base64 = "0.22"
 # HTTP 客户端: ureq 3 (blocking, rustls+ring, 依赖轻); 本机 crates 缓存已有全部依赖可离线编译
 ureq = { version = "3.4", features = ["brotli"] }
+# Digest 认证（挑战-响应 MD5）
+md5 = "0.7"
 
 [profile.dev]
 incremental = false

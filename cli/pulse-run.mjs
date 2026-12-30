@@ -68,6 +68,9 @@ async function fetchSend(req) {
   if (req.multipart || req.bodyFile) {
     return responseFail('CLI 暂不支持 multipart / 二进制文件请求体（请在桌面端发送）', started);
   }
+  if (req.digest) {
+    return responseFail('CLI 暂不支持 Digest 认证（桌面端可用）', started);
+  }
   let url = (req.url || '').trim();
   if (!url) return responseFail('URL 为空', started);
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) url = 'http://' + url;

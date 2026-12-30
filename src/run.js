@@ -37,12 +37,16 @@ export async function buildRequest(draft, vars) {
 
   // ---- Auth ----
   const auth = d.auth || {};
+  let digest = null;
   if (auth.type === 'bearer' && auth.token && !seenLower.has('authorization')) {
     headers.push(['Authorization', 'Bearer ' + interpolate(auth.token, vars)]);
     seenLower.add('authorization');
   } else if (auth.type === 'basic' && !seenLower.has('authorization')) {
     headers.push(['Authorization', 'Basic ' + btoaUtf8(`${interpolate(auth.username || '', vars)}:${interpolate(auth.password || '', vars)}`)]);
     seenLower.add('authorization');
+  } else if (auth.type === 'digest') {
+    // Digest 是挑战-响应：这里只把账密传给后端，由 Rust 在 401 后算 response 重发
+    digest = { username: interpolate(auth.username || '', vars), password: interpolate(auth.password || '', vars) };
   } else if (auth.type === 'apikey' && auth.apiKey && auth.apiKey.key) {
     const k = interpolate(auth.apiKey.key, vars);
     const v = interpolate(auth.apiKey.value || '', vars);
@@ -129,7 +133,7 @@ export async function buildRequest(draft, vars) {
     if (!hasCT) { headers.push(['Content-Type', 'application/json']); seenLower.add('content-type'); }
   }
 
-  return { method: (d.method || 'GET').toUpperCase(), url, headers, body, multipart, bodyFile };
+  return { method: (d.method || 'GET').toUpperCase(), url, headers, body, multipart, bodyFile, digest };
 }
 
 export function sendBuilt(built) {
@@ -144,6 +148,7 @@ export function sendBuilt(built) {
     followRedirects: db.settings.followRedirects !== false,
     verifyTls: db.settings.verifyTls !== false,
     proxy: db.settings.proxy || '',
+    digest: built.digest || null,
   });
 }
 

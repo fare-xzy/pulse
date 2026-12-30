@@ -19,6 +19,13 @@ pub struct MultipartPart {
     pub file_path: Option<String>,
 }
 
+#[derive(Debug, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct DigestArgs {
+    pub username: String,
+    pub password: String,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RequestArgs {
@@ -40,6 +47,8 @@ pub struct RequestArgs {
     pub verify_tls: Option<bool>,
     #[serde(default)]
     pub proxy: Option<String>,
+    #[serde(default)]
+    pub digest: Option<DigestArgs>,
 }
 
 fn guess_content_type(path: &str) -> &'static str {
@@ -169,6 +178,141 @@ fn is_text_bytes(bytes: &[u8]) -> bool {
     std::str::from_utf8(bytes).is_ok()
 }
 
+fn md5_hex(input: &str) -> String {
+    format!("{:x}", md5::compute(input.as_bytes()))
+}
+
+fn unquote(s: &str) -> String {
+    let t = s.trim();
+    if t.len() >= 2 && t.starts_with('"') && t.ends_with('"') {
+        t[1..t.len() - 1].replace("\\\"", "\"")
+    } else {
+        t.to_string()
+    }
+}
+
+/// 解析 `WWW-Authenticate: Digest realm="x", nonce="y", qop="auth"` → 键值对
+fn parse_digest_challenge(header: &str) -> Option<Vec<(String, String)>> {
+    let h = header.trim();
+    let lower = h.to_lowercase();
+    if !lower.starts_with("digest ") {
+        return None;
+    }
+    let rest = &h[7..];
+    let mut parts: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    let mut escape = false;
+    for ch in rest.chars() {
+        if escape {
+            cur.push(ch);
+            escape = false;
+            continue;
+        }
+        match ch {
+            '\\' if in_quotes => {
+                cur.push(ch);
+                escape = true;
+            }
+            '"' => {
+                in_quotes = !in_quotes;
+                cur.push(ch);
+            }
+            ',' if !in_quotes => parts.push(std::mem::take(&mut cur)),
+            _ => cur.push(ch),
+        }
+    }
+    if !cur.trim().is_empty() {
+        parts.push(cur);
+    }
+    let mut out = Vec::new();
+    for p in parts {
+        if let Some(i) = p.find('=') {
+            let k = p[..i].trim().to_lowercase();
+            let v = unquote(&p[i + 1..]);
+            if !k.is_empty() {
+                out.push((k, v));
+            }
+        }
+    }
+    Some(out)
+}
+
+fn uri_path(url: &str) -> String {
+    match url.find("://") {
+        Some(i) => {
+            let rest = &url[i + 3..];
+            match rest.find('/') {
+                Some(j) => rest[j..].split('#').next().unwrap_or("/").to_string(),
+                None => "/".to_string(),
+            }
+        }
+        None => url.split('#').next().unwrap_or("/").to_string(),
+    }
+}
+
+/// 按 RFC 2617 计算 Digest Authorization 头（支持 qop=auth / 无 qop，仅 MD5）
+fn build_digest_auth(
+    challenge: &[(String, String)],
+    method: &str,
+    uri: &str,
+    args: &DigestArgs,
+) -> Option<String> {
+    let get = |k: &str| {
+        challenge
+            .iter()
+            .find(|(kk, _)| kk == k)
+            .map(|(_, v)| v.clone())
+    };
+    let realm = get("realm")?;
+    let nonce = get("nonce")?;
+    let algorithm = get("algorithm").unwrap_or_default();
+    if !algorithm.is_empty() && !algorithm.to_lowercase().starts_with("md5") {
+        return None;
+    }
+    let qop_raw = get("qop").unwrap_or_default();
+    let opaque = get("opaque");
+
+    let ha1 = md5_hex(&format!("{}:{}:{}", args.username, realm, args.password));
+    let ha2 = md5_hex(&format!("{}:{}", method, uri));
+    let has_auth_qop = qop_raw
+        .split(',')
+        .any(|q| q.trim().eq_ignore_ascii_case("auth"));
+
+    let seed = format!(
+        "{:?}{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0),
+        std::process::id()
+    );
+    let cnonce = md5_hex(&seed);
+    let nc = "00000001";
+
+    let (response, qop_part) = if has_auth_qop {
+        (
+            md5_hex(&format!(
+                "{}:{}:{}:{}:{}:{}",
+                ha1, nonce, nc, cnonce, "auth", ha2
+            )),
+            format!(", qop=auth, nc={}, cnonce=\"{}\"", nc, cnonce),
+        )
+    } else {
+        (md5_hex(&format!("{}:{}:{}", ha1, nonce, ha2)), String::new())
+    };
+
+    let mut header = format!(
+        "Digest username=\"{}\", realm=\"{}\", nonce=\"{}\", uri=\"{}\", response=\"{}\"",
+        args.username, realm, nonce, uri, response
+    );
+    header.push_str(&qop_part);
+    if let Some(o) = opaque {
+        header.push_str(&format!(", opaque=\"{}\"", o));
+    }
+    Some(header)
+}
+
 fn status_text(code: u16) -> String {
     match code {
         100 => "Continue",
@@ -252,10 +396,6 @@ fn send_inner(req: RequestArgs) -> ResponseResult {
         .build();
     let agent: Agent = config.into();
 
-    let mut rb = ureq::http::Request::builder()
-        .method(method_str.as_str())
-        .uri(&url);
-
     // ---- 组装 body：multipart / 二进制文件 / 文本（优先级依次）----
     let mut body_bytes: Vec<u8> = Vec::new();
     let mut multipart_ct: Option<String> = None;
@@ -291,6 +431,8 @@ fn send_inner(req: RequestArgs) -> ResponseResult {
         body_bytes = b.clone().into_bytes();
     }
 
+    // ---- 最终请求头（用户头 + multipart/文件自动 Content-Type）----
+    let mut final_headers: Vec<(String, String)> = Vec::new();
     let mut has_content_type = false;
     for (k, v) in &req.headers {
         let key = k.trim();
@@ -307,13 +449,13 @@ fn send_inner(req: RequestArgs) -> ResponseResult {
             }
             has_content_type = true;
         }
-        rb = rb.header(key, v.as_str());
+        final_headers.push((key.to_string(), v.clone()));
     }
     if let Some(ct) = &multipart_ct {
-        rb = rb.header("Content-Type", ct.as_str());
+        final_headers.push(("Content-Type".to_string(), ct.clone()));
     } else if let Some(ct) = &file_ct {
         if !has_content_type {
-            rb = rb.header("Content-Type", ct.as_str());
+            final_headers.push(("Content-Type".to_string(), ct.clone()));
         }
     }
 
@@ -324,20 +466,60 @@ fn send_inner(req: RequestArgs) -> ResponseResult {
         other => format!("请求失败: {other}"),
     };
 
-    let result = if body_bytes.is_empty() {
-        rb.body(())
-            .map_err(|e| format!("构造请求失败: {e}"))
-            .and_then(|req| agent.run(req).map_err(run_err))
-    } else {
-        rb.body(body_bytes)
-            .map_err(|e| format!("构造请求失败: {e}"))
-            .and_then(|req| agent.run(req).map_err(run_err))
-    };
+    let send_with_headers =
+        |hdrs: &[(String, String)]| -> Result<ureq::http::Response<ureq::Body>, String> {
+            let mut rb = ureq::http::Request::builder()
+                .method(method_str.as_str())
+                .uri(&url);
+            for (k, v) in hdrs {
+                rb = rb.header(k.as_str(), v.as_str());
+            }
+            if body_bytes.is_empty() {
+                rb.body(())
+                    .map_err(|e| format!("构造请求失败: {e}"))
+                    .and_then(|req| agent.run(req).map_err(run_err))
+            } else {
+                rb.body(body_bytes.clone())
+                    .map_err(|e| format!("构造请求失败: {e}"))
+                    .and_then(|req| agent.run(req).map_err(run_err))
+            }
+        };
 
-    let mut resp = match result {
+    let mut resp = match send_with_headers(&final_headers) {
         Ok(r) => r,
         Err(msg) => return ResponseResult::fail(msg, started.elapsed().as_millis() as u64),
     };
+
+    // ---- Digest 认证：401 + WWW-Authenticate: Digest → 算 response 重发一次 ----
+    if resp.status().as_u16() == 401 {
+        if let Some(dg) = &req.digest {
+            let challenge = resp
+                .headers()
+                .get("www-authenticate")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_string();
+            if let Some(parsed) = parse_digest_challenge(&challenge) {
+                if let Some(auth) = build_digest_auth(&parsed, &method_str, &uri_path(&url), dg) {
+                    let mut h2: Vec<(String, String)> = final_headers
+                        .iter()
+                        .filter(|(k, _)| !k.eq_ignore_ascii_case("authorization"))
+                        .cloned()
+                        .collect();
+                    h2.push(("Authorization".to_string(), auth));
+                    resp = match send_with_headers(&h2) {
+                        Ok(r) => r,
+                        Err(msg) => {
+                            return ResponseResult::fail(
+                                msg,
+                                started.elapsed().as_millis() as u64,
+                            )
+                        }
+                    };
+                }
+            }
+        }
+    }
 
     let status = resp.status().as_u16();
     let headers: Vec<(String, String)> = resp
@@ -616,6 +798,7 @@ mod tests {
             follow_redirects: None,
             verify_tls: None,
             proxy: None,
+            digest: None,
         });
         let raw = handle.join().unwrap();
         let req_text = String::from_utf8_lossy(&raw).to_string();
@@ -651,6 +834,7 @@ mod tests {
             follow_redirects: None,
             verify_tls: None,
             proxy: None,
+            digest: None,
         });
         let raw = handle.join().unwrap();
         assert!(res.ok, "请求失败: {:?}", res.error);
@@ -674,6 +858,7 @@ mod tests {
             follow_redirects: None,
             verify_tls: None,
             proxy: None,
+            digest: None,
         });
         let raw = handle.join().unwrap();
         let txt = String::from_utf8_lossy(&raw).to_string();
@@ -696,6 +881,7 @@ mod tests {
             follow_redirects: None,
             verify_tls: None,
             proxy: None,
+            digest: None,
         });
         assert!(!r.ok && r.error.as_deref().unwrap_or("").contains("URL"));
 
@@ -710,7 +896,148 @@ mod tests {
             follow_redirects: None,
             verify_tls: None,
             proxy: None,
+            digest: None,
         });
         assert!(!r2.ok && r2.error.as_deref().unwrap_or("").contains("读取文件失败"));
+    }
+}
+
+#[cfg(test)]
+mod digest_tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    fn verify_digest_header(line: &str, method: &str, uri: &str) -> bool {
+        let val = line.splitn(2, ':').nth(1).unwrap_or("").trim().to_string();
+        let kv = match parse_digest_challenge(&val) {
+            Some(v) => v,
+            None => return false,
+        };
+        let get = |k: &str| {
+            kv.iter()
+                .find(|(kk, _)| kk == k)
+                .map(|(_, v)| v.clone())
+                .unwrap_or_default()
+        };
+        let ha1 = md5_hex(&format!("{}:{}:{}", get("username"), "test", "p@ss"));
+        let ha2 = md5_hex(&format!("{}:{}", method, uri));
+        let expected = md5_hex(&format!(
+            "{}:{}:{}:{}:{}:{}",
+            ha1,
+            "abc123",
+            get("nc"),
+            get("cnonce"),
+            "auth",
+            ha2
+        ));
+        get("response") == expected && get("uri") == uri && get("opaque") == "op1"
+    }
+
+    fn spawn_digest_server() -> (String, std::thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            for attempt in 0..2 {
+                let (mut sock, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 8192];
+                let n = sock.read(&mut buf).unwrap_or(0);
+                let text = String::from_utf8_lossy(&buf[..n]).to_string();
+                if attempt == 0 {
+                    let resp = "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Digest realm=\"test\", nonce=\"abc123\", qop=\"auth\", opaque=\"op1\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                    let _ = sock.write_all(resp.as_bytes());
+                } else {
+                    let auth_line = text
+                        .lines()
+                        .find(|l| l.to_lowercase().starts_with("authorization:"))
+                        .unwrap_or("")
+                        .to_string();
+                    let ok = verify_digest_header(&auth_line, "GET", "/digest");
+                    let (status, body) = if ok {
+                        ("200 OK", "{\"authed\":true}")
+                    } else {
+                        ("403 Forbidden", "{\"authed\":false}")
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = sock.write_all(resp.as_bytes());
+                }
+                let _ = sock.flush();
+            }
+        });
+        (format!("http://{}", addr), handle)
+    }
+
+    #[test]
+    fn digest_auth_retries_and_succeeds() {
+        let (base, handle) = spawn_digest_server();
+        let res = send_inner(RequestArgs {
+            method: "GET".into(),
+            url: format!("{base}/digest"),
+            headers: vec![("Accept".into(), "application/json".into())],
+            body: None,
+            multipart: None,
+            body_file: None,
+            timeout_ms: Some(5000),
+            follow_redirects: None,
+            verify_tls: None,
+            proxy: None,
+            digest: Some(DigestArgs {
+                username: "alice".into(),
+                password: "p@ss".into(),
+            }),
+        });
+        handle.join().unwrap();
+        assert!(res.ok, "{:?}", res.error);
+        assert_eq!(res.status, 200, "err={:?} body={}", res.error, res.body_text);
+        assert!(res.body_text.contains("\"authed\":true"));
+    }
+
+    #[test]
+    fn digest_challenge_parser() {
+        let v = parse_digest_challenge("Digest realm=\"a,b\", nonce=\"123\", qop=\"auth,auth-int\", stale=false").unwrap();
+        let get = |k: &str| {
+            v.iter()
+                .find(|(kk, _)| kk == k)
+                .map(|(_, x)| x.clone())
+                .unwrap_or_default()
+        };
+        assert_eq!(get("realm"), "a,b");
+        assert_eq!(get("nonce"), "123");
+        assert_eq!(get("qop"), "auth,auth-int");
+        assert_eq!(get("stale"), "false");
+        assert!(parse_digest_challenge("Bearer x").is_none());
+        assert_eq!(uri_path("http://h:8080/a/b?x=1#f"), "/a/b?x=1");
+        assert_eq!(uri_path("http://h"), "/");
+    }
+
+    #[test]
+    fn without_digest_401_stays_401() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = sock.read(&mut buf);
+            let resp = "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Digest realm=\"r\", nonce=\"n\"\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+            let _ = sock.write_all(resp.as_bytes());
+        });
+        let res = send_inner(RequestArgs {
+            method: "GET".into(),
+            url: format!("http://{addr}/x"),
+            headers: vec![],
+            body: None,
+            multipart: None,
+            body_file: None,
+            timeout_ms: Some(3000),
+            follow_redirects: None,
+            verify_tls: None,
+            proxy: None,
+            digest: None,
+        });
+        handle.join().unwrap();
+        assert!(res.ok && res.status == 401);
     }
 }
