@@ -147,7 +147,7 @@ console.error = (...a) => { errors.push(a.join(' ')); origErr(...a); };
   subBtns.find((b) => b.textContent.startsWith('Body')).click();
   check('Body 有 6 种模式', d.querySelectorAll('.body-modes .chip').length === 6);
   [...d.querySelectorAll('.sub-tabs .sub-tab')].find((b) => b.textContent.startsWith('Auth')).click();
-  check('Auth 下拉 5 个选项', d.querySelectorAll('select.auth-type option').length === 5);
+  check('Auth 下拉 6 个选项(含继承集合)', d.querySelectorAll('select.auth-type option').length === 6);
 
   // ---- 脚本 + 断言 ----
   [...d.querySelectorAll('.sub-tabs .sub-tab')].find((b) => b.textContent.startsWith('脚本')).click();

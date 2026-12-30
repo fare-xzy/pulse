@@ -157,6 +157,16 @@ export function scriptsFor({ collectionId, requestId, draft }) {
   };
 }
 
+// 请求 auth 选「inherit」时用集合级 auth
+function resolveAuth(draft, collectionId) {
+  if (!draft || !draft.auth || draft.auth.type !== 'inherit') return draft;
+  const col = collectionId ? (db.collections || []).find((c) => c.id === collectionId) : null;
+  if (!col || !col.auth || !col.auth.type || col.auth.type === 'inherit') {
+    return { ...draft, auth: { type: 'none' } };
+  }
+  return { ...draft, auth: col.auth };
+}
+
 function applyHdrOps(built, ops) {
   for (const op of ops || []) {
     const i = built.headers.findIndex(([k]) => String(k).toLowerCase() === String(op.key).toLowerCase());
@@ -179,7 +189,7 @@ export async function runOne({ draft, collectionId = null, requestId = null, loc
   const { pre, test } = scriptsFor({ collectionId, requestId, draft });
   const varsNow = () => ({ ...activeVars(collectionId), ...(localVars || {}) });
 
-  let built = await buildRequest(draft, varsNow());
+  let built = await buildRequest(resolveAuth(draft, collectionId), varsNow());
   if (!built.url) {
     return { aborted: true, error: 'URL 为空', response: null, testResults: [], logs: [], scriptErrors: [] };
   }
@@ -207,7 +217,7 @@ export async function runOne({ draft, collectionId = null, requestId = null, loc
       };
     }
     // 变量可能被前置脚本改了 → 重新组装，再把 pm.request.headers 的改动叠上去
-    built = await buildRequest(draft, varsNow());
+    built = await buildRequest(resolveAuth(draft, collectionId), varsNow());
     applyHdrOps(built, rt.hdrOps);
   }
 

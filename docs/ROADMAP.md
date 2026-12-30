@@ -64,7 +64,7 @@
 | 1 | ✅ **导入/导出 Postman Collection v2.1** | 迁移门槛归零，老大的 Postman 数据能直接搬进来 | M |
 | 2 | ✅ Body 补齐：multipart（含文件上传）、binary、raw 任意类型 | 现在发不了文件上传接口 | M |
 | 3 | 🟡 Auth 扩充：✅ API Key(header/query)、✅ OAuth2 客户端凭证（token 自动缓存）／ Digest·授权码 ⬜ | 真实接口鉴权不止 Bearer/Basic | M |
-| 4 | 🟡 变量体系：✅ 全局/集合/环境 作用域解析 + ✅ 动态变量($randomInt/$guid/$timestamp…) ／ 局部变量·集合级 auth 继承 ⬜ | 环境变量串起来才能多环境真用 | M |
+| 4 | ✅ 变量体系：全局/集合/环境 作用域解析 + 动态变量 + 局部变量(pm.variables/数据行) + 集合级 auth 继承（请求 auth 选「继承集合」） | M |
 | 5 | ✅ Cookie Jar：响应 Set-Cookie 自动存 → 同域请求自动带（设置里可查看/清空） | 登录态接口必用 | S |
 | 6 | 🟡 请求设置：✅ 超时/重定向/TLS 校验/代理 ／ HTTP 版本·mTLS ⬜ | 内网/自签/https 接口场景 | S |
 | 7 | 🟡 响应增强：✅ 复制为 cURL、查找(mark 高亮+计数)、保存到文件 ／ Example·XML/HTML 预览 ⬜ | 日常高频 | M |
@@ -133,3 +133,4 @@
 - ✅ P1-8 完整: 侧栏树 HTML5 拖拽排序（拖到文件夹 = 进文件夹；拖到请求 = 插到它前面；拖到集合头 = 放回根；同数组索引自动校正；禁止拖进自身子树）；store.js 新增 locateItem
 - ✅ P1-7 部分: XML 响应按行缩进美化（formatXml，content-type 含 xml 时生效）
 - ✅ P3-4 部分: .env 导入（KEY=VALUE / export / 引号 / 注释 → 建环境）
+- ✅ P1-4 完整: 集合级默认认证（集合 ⚙ → 默认认证 none/bearer/basic/apikey）+ 请求 auth 下拉新增「继承集合」（run.js resolveAuth，未保存/集合无 auth 时等同无）

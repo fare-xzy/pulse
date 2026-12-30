@@ -1038,12 +1038,21 @@ function renderAuthPane(tab) {
   tab.draft.auth = a;
   const wrap = h('div', { class: 'auth-pane' });
   const sel = h('select', { class: 'auth-type' },
-    [['none', '无'], ['bearer', 'Bearer Token'], ['basic', 'Basic 认证'], ['apikey', 'API Key'], ['oauth2', 'OAuth2 客户端凭证']].map(([v, l]) => h('option', { value: v }, l)));
+    [['inherit', '继承集合'], ['none', '无'], ['bearer', 'Bearer Token'], ['basic', 'Basic 认证'], ['apikey', 'API Key'], ['oauth2', 'OAuth2 客户端凭证']].map(([v, l]) => h('option', { value: v }, l)));
   sel.value = a.type || 'none';
   sel.addEventListener('change', () => { a.type = sel.value; refreshSubtabs(tab); });
   wrap.append(h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '认证方式'), sel));
 
-  if (a.type === 'bearer') {
+  if (a.type === 'inherit') {
+    const col = tab.collectionId ? db.collections.find((c) => c.id === tab.collectionId) : null;
+    const colAuth = col && col.auth;
+    const desc = !col
+      ? '还没保存到集合 → 等同「无」'
+      : !colAuth || !colAuth.type || colAuth.type === 'none'
+        ? `集合「${col.name}」没有设置默认认证 → 等同「无」（可在集合 ⚙ 里设置）`
+        : `将使用集合「${col.name}」的认证方式：${colAuth.type}`;
+    wrap.append(h('div', { class: 'hint' }, desc));
+  } else if (a.type === 'bearer') {
     const inp = h('input', { class: 'text-input', placeholder: 'Token（不需要手写 Bearer 前缀）', spellcheck: 'false', oninput: (e) => { a.token = e.target.value; } });
     inp.value = a.token || '';
     wrap.append(h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, 'Token'), inp));
@@ -1579,9 +1588,60 @@ function openCollectionSettingsModal(col) {
   post.value = col.testScript || '';
   post.addEventListener('input', () => { col.testScript = post.value; scheduleSave(); });
 
+  const auth = col.auth || (col.auth = { type: 'none', token: '', username: '', password: '', apiKey: { key: '', value: '', placement: 'header' } });
+  if (auth.type === 'inherit') auth.type = 'none';
+  const authSel = h('select', { class: 'text-input' },
+    [['none', '无'], ['bearer', 'Bearer Token'], ['basic', 'Basic 认证'], ['apikey', 'API Key']].map(([v, l]) => h('option', { value: v }, l)));
+  authSel.value = auth.type || 'none';
+  const authFields = h('div', { class: 'form-col' });
+  const renderAuthFields = () => {
+    authFields.innerHTML = '';
+    if (auth.type === 'bearer') {
+      const t = h('input', { class: 'text-input', placeholder: 'Token', spellcheck: 'false' });
+      t.value = auth.token || '';
+      t.addEventListener('input', () => { auth.token = t.value; scheduleSave(); });
+      authFields.append(h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, 'Token'), t));
+    } else if (auth.type === 'basic') {
+      const u = h('input', { class: 'text-input', placeholder: '用户名', spellcheck: 'false' });
+      u.value = auth.username || '';
+      u.addEventListener('input', () => { auth.username = u.value; scheduleSave(); });
+      const pw = h('input', { class: 'text-input', type: 'password', placeholder: '密码' });
+      pw.value = auth.password || '';
+      pw.addEventListener('input', () => { auth.password = pw.value; scheduleSave(); });
+      authFields.append(
+        h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '用户名'), u),
+        h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '密码'), pw),
+      );
+    } else if (auth.type === 'apikey') {
+      if (!auth.apiKey) auth.apiKey = { key: '', value: '', placement: 'header' };
+      const k = h('input', { class: 'text-input', placeholder: 'Key 名称', spellcheck: 'false' });
+      k.value = auth.apiKey.key || '';
+      k.addEventListener('input', () => { auth.apiKey.key = k.value; scheduleSave(); });
+      const v = h('input', { class: 'text-input', placeholder: 'Key 值', spellcheck: 'false' });
+      v.value = auth.apiKey.value || '';
+      v.addEventListener('input', () => { auth.apiKey.value = v.value; scheduleSave(); });
+      const where = h('select', { class: 'text-input' }, h('option', { value: 'header' }, 'Header'), h('option', { value: 'query' }, 'Query 参数'));
+      where.value = auth.apiKey.placement || 'header';
+      where.addEventListener('change', () => { auth.apiKey.placement = where.value; scheduleSave(); });
+      authFields.append(
+        h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, 'Key'), k),
+        h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, 'Value'), v),
+        h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '位置'), where),
+      );
+    }
+  };
+  authSel.addEventListener('change', () => {
+    auth.type = authSel.value;
+    scheduleSave();
+    renderAuthFields();
+  });
+  renderAuthFields();
+
   openModal('集合设置 · ' + col.name, h('div', { class: 'form-col' },
     h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '名称'), nameIn),
     h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '描述'), descIn),
+    h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '默认认证'), authSel),
+    authFields,
     h('div', { class: 'script-label' }, '集合级 请求前脚本'),
     pre,
     h('div', { class: 'script-label' }, '集合级 测试脚本'),

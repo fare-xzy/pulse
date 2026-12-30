@@ -65,7 +65,18 @@ await rt4.run([`throw new Error('boom');`]);
 ok('脚本异常被捕获', rt4.errors.length === 1 && rt4.errors[0].includes('boom'));
 
 // ---- 4. pm.sendRequest ----
-global.window = { __TAURI__: { core: { invoke: async (cmd, args) => ({ ok: true, status: 201, statusText: 'Created', durationMs: 3, sizeBytes: 5, headers: [], bodyText: '{"a":1}', isText: true }) } }, clipboardManager: { writeText: async () => {} } };
+const sent = [];
+global.window = {
+  __TAURI__: {
+    core: {
+      invoke: async (cmd, args) => {
+        if (cmd === 'send_request') sent.push(args.req);
+        return { ok: true, status: 201, statusText: 'Created', durationMs: 3, sizeBytes: 5, headers: [], bodyText: '{"a":1}', isText: true };
+      },
+    },
+    clipboardManager: { writeText: async () => {} },
+  },
+};
 const rt5 = createScriptRuntime({ phase: 'test', response: resp, localVars: {} });
 const r5 = await rt5.run([`pm.test('sendRequest', async () => { const r = await pm.sendRequest('http://fake/x'); pm.expect(r.code).to.equal(201); pm.expect(r.json().a).to.equal(1); });`]);
 ok('pm.sendRequest 工作', r5[0].pass === true);
@@ -89,6 +100,20 @@ const xml = buildJUnit(results2, summary);
 ok('JUnit 结构', xml.includes('<testsuites') && xml.includes('failures="1"') && xml.includes('t2') && xml.includes('期望 500 等于 200'));
 const html = buildHtmlReport(results2, summary, '报告');
 ok('HTML 报告', html.includes('<table>') && html.includes('A') && html.includes('期望 500 等于 200') && html.includes('✗'));
+
+// ---- 6. 集合级 auth 继承 ----
+const { runOne } = await import('file:///Volumes/EiHei/work/idea/rust/Pulse/src/run.js');
+db.collections.push({ id: 'cAuth', name: 'authcol', items: [], auth: { type: 'bearer', token: 'COLL-TOKEN' } });
+const mkDraft = (auth) => ({ kind: 'request', id: 'r-inh', name: 'inherit', method: 'GET', url: 'https://x.test/a', headers: [], auth });
+const out1 = await runOne({ draft: mkDraft({ type: 'inherit' }), collectionId: 'cAuth', localVars: {} });
+ok('inherit auth → 用集合 bearer', out1.built && out1.built.headers.some(([k, v]) => /authorization/i.test(k) && v === 'Bearer COLL-TOKEN'));
+const out2 = await runOne({ draft: mkDraft({ type: 'none' }), collectionId: 'cAuth', localVars: {} });
+ok('auth none → 不带 Authorization', out2.built && !out2.built.headers.some(([k]) => /authorization/i.test(k)));
+const out3 = await runOne({ draft: mkDraft({ type: 'inherit' }), collectionId: null, localVars: {} });
+ok('无集合时 inherit = none', out3.built && !out3.built.headers.some(([k]) => /authorization/i.test(k)));
+db.collections.push({ id: 'cAuth2', name: 'noauth', items: [], auth: { type: 'none' } });
+const out4 = await runOne({ draft: mkDraft({ type: 'inherit' }), collectionId: 'cAuth2', localVars: {} });
+ok('集合 auth=none 时 inherit 不带 Authorization', out4.built && !out4.built.headers.some(([k]) => /authorization/i.test(k)));
 
 console.log(fails ? `FAILED ${fails}` : 'ALL PASS');
 process.exit(fails ? 1 : 0);
