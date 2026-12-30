@@ -1,4 +1,4 @@
-# 飞鸽 · FeiGe
+# 脉搏 · Pulse
 
 轻量、纯本地的接口测试工具（Postman 的顺手的替代品）。Tauri 2 + 原生 JS，无框架、无构建步骤。
 
@@ -14,7 +14,7 @@
 
 ## 数据
 
-全部数据存在一个 JSON 文件里（设置 → 数据文件 可看到路径，默认 `~/Library/Application Support/com.local.feige/feige-data.json`），可直接备份。
+全部数据存在一个 JSON 文件里（设置 → 数据文件 可看到路径，默认 `~/Library/Application Support/com.local.pulse/pulse-data.json`），可直接备份。
 
 ## 开发
 

@@ -12,5 +12,5 @@ pub fn run() {
             store::data_file_path,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running FeiGe");
+        .expect("error while running Pulse");
 }

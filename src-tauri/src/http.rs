@@ -1,9 +1,11 @@
-//! HTTP 请求执行 — 所有网络 IO 都在这里，绝不在主线程阻塞（async command）。
+//! HTTP 请求执行 — 所有网络 IO 都在这里。
+//! 用 ureq 3（blocking, rustls+ring）。command 标 `#[tauri::command(async)]`
+//! 让 sync fn 跑到线程池，绝不阻塞主线程。
 
 use base64::Engine;
-use reqwest::header::{HeaderName, HeaderValue};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
+use ureq::Agent;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,7 +61,6 @@ impl ResponseResult {
 }
 
 fn is_text_bytes(bytes: &[u8]) -> bool {
-    // 空 body 当作文本；包含 NUL 或非 UTF-8 视为二进制
     if bytes.is_empty() {
         return true;
     }
@@ -69,94 +70,148 @@ fn is_text_bytes(bytes: &[u8]) -> bool {
     std::str::from_utf8(bytes).is_ok()
 }
 
-async fn send_inner(req: RequestArgs) -> ResponseResult {
+fn status_text(code: u16) -> String {
+    match code {
+        100 => "Continue",
+        200 => "OK",
+        201 => "Created",
+        202 => "Accepted",
+        204 => "No Content",
+        301 => "Moved Permanently",
+        302 => "Found",
+        303 => "See Other",
+        304 => "Not Modified",
+        307 => "Temporary Redirect",
+        308 => "Permanent Redirect",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        408 => "Request Timeout",
+        409 => "Conflict",
+        415 => "Unsupported Media Type",
+        418 => "I'm a teapot",
+        422 => "Unprocessable Entity",
+        429 => "Too Many Requests",
+        500 => "Internal Server Error",
+        501 => "Not Implemented",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
+        504 => "Gateway Timeout",
+        _ => "",
+    }
+    .to_string()
+}
+
+fn send_inner(req: RequestArgs) -> ResponseResult {
     let started = Instant::now();
 
-    let url = req.url.trim().to_string();
-    if url.is_empty() {
+    let raw_url = req.url.trim().to_string();
+    if raw_url.is_empty() {
         return ResponseResult::fail("URL 为空".to_string(), 0);
     }
-    let url = if !url.contains("://") {
-        format!("http://{url}")
+    let url = if !raw_url.contains("://") {
+        format!("http://{raw_url}")
     } else {
-        url
+        raw_url
     };
 
     let method_str = req.method.trim().to_uppercase();
-    let method = match reqwest::Method::from_bytes(method_str.as_bytes()) {
-        Ok(m) => m,
-        Err(_) => return ResponseResult::fail(format!("无效的请求方法: {}", method_str), 0),
-    };
+    if ureq::http::Method::from_bytes(method_str.as_bytes()).is_err() {
+        return ResponseResult::fail(format!("无效的请求方法: {}", method_str), 0);
+    }
 
     let timeout_ms = req.timeout_ms.unwrap_or(60_000).max(1);
     let follow = req.follow_redirects.unwrap_or(true);
     let verify_tls = req.verify_tls.unwrap_or(true);
 
-    let mut builder = reqwest::Client::builder()
-        .timeout(Duration::from_millis(timeout_ms))
-        .danger_accept_invalid_certs(!verify_tls)
-        .user_agent(format!("FeiGe/{}", env!("CARGO_PKG_VERSION")));
-    builder = if follow {
-        builder.redirect(reqwest::redirect::Policy::limited(10))
-    } else {
-        builder.redirect(reqwest::redirect::Policy::none())
-    };
-    let client = match builder.build() {
-        Ok(c) => c,
-        Err(e) => return ResponseResult::fail(format!("创建 HTTP 客户端失败: {e}"), started.elapsed().as_millis() as u64),
-    };
+    let tls = ureq::tls::TlsConfig::builder()
+        .disable_verification(!verify_tls)
+        .build();
 
-    let mut rb = client.request(method, &url);
+    let config = Agent::config_builder()
+        .timeout_global(Some(Duration::from_millis(timeout_ms)))
+        .http_status_as_error(false)
+        .max_redirects(if follow { 10 } else { 0 })
+        .user_agent(format!("Pulse/{}", env!("CARGO_PKG_VERSION")))
+        .tls_config(tls)
+        .build();
+    let agent: Agent = config.into();
 
-    // headers — 无效的 header 名/值跳过（不中断请求），Host/Content-Length 交给 reqwest
+    let mut rb = ureq::http::Request::builder()
+        .method(method_str.as_str())
+        .uri(&url);
+
     for (k, v) in &req.headers {
         let key = k.trim();
         if key.is_empty() {
             continue;
         }
+        // Host / Content-Length 交给客户端自己算
         if key.eq_ignore_ascii_case("host") || key.eq_ignore_ascii_case("content-length") {
             continue;
         }
-        if let (Ok(hn), Ok(hv)) = (HeaderName::from_bytes(key.as_bytes()), HeaderValue::from_str(v)) {
-            rb = rb.header(hn, hv);
-        }
+        rb = rb.header(key, v.as_str());
     }
 
-    if let Some(body) = &req.body {
-        rb = rb.body(body.clone().into_bytes());
-    }
-
-    let resp = match rb.send().await {
-        Ok(r) => r,
-        Err(e) => {
-            let msg = if e.is_timeout() {
-                format!("请求超时（{} ms）", timeout_ms)
-            } else if e.is_connect() {
-                format!("连接失败: {e}")
-            } else {
-                format!("请求失败: {e}")
-            };
-            return ResponseResult::fail(msg, started.elapsed().as_millis() as u64);
-        }
+    let body_bytes: Vec<u8> = match &req.body {
+        Some(b) => b.clone().into_bytes(),
+        None => Vec::new(),
+    };
+    let run_err = |e: ureq::Error| match &e {
+        ureq::Error::Timeout(_) => format!("请求超时（{} ms）", timeout_ms),
+        ureq::Error::HostNotFound => "无法解析主机名".to_string(),
+        ureq::Error::Io(io) => format!("连接失败: {io}"),
+        other => format!("请求失败: {other}"),
     };
 
-    let status = resp.status();
-    let final_url = resp.url().to_string();
+    let result = if body_bytes.is_empty() {
+        rb.body(())
+            .map_err(|e| format!("构造请求失败: {e}"))
+            .and_then(|req| agent.run(req).map_err(run_err))
+    } else {
+        rb.body(body_bytes)
+            .map_err(|e| format!("构造请求失败: {e}"))
+            .and_then(|req| agent.run(req).map_err(run_err))
+    };
+
+    let mut resp = match result {
+        Ok(r) => r,
+        Err(msg) => return ResponseResult::fail(msg, started.elapsed().as_millis() as u64),
+    };
+
+    let status = resp.status().as_u16();
     let headers: Vec<(String, String)> = resp
         .headers()
         .iter()
-        .map(|(k, v)| (k.as_str().to_string(), v.to_str().unwrap_or("<binary>").to_string()))
+        .map(|(k, v)| {
+            (
+                k.as_str().to_string(),
+                v.to_str().unwrap_or("<binary>").to_string(),
+            )
+        })
         .collect();
     let content_type = resp
         .headers()
-        .get(reqwest::header::CONTENT_TYPE)
+        .get(ureq::http::header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_string();
 
-    let bytes = match resp.bytes().await {
+    let bytes = match resp
+        .body_mut()
+        .with_config()
+        .limit(128 * 1024 * 1024)
+        .read_to_vec()
+    {
         Ok(b) => b,
-        Err(e) => return ResponseResult::fail(format!("读取响应体失败: {e}"), started.elapsed().as_millis() as u64),
+        Err(e) => {
+            return ResponseResult::fail(
+                format!("读取响应体失败: {e}"),
+                started.elapsed().as_millis() as u64,
+            )
+        }
     };
 
     let duration_ms = started.elapsed().as_millis() as u64;
@@ -170,8 +225,8 @@ async fn send_inner(req: RequestArgs) -> ResponseResult {
 
     ResponseResult {
         ok: true,
-        status: status.as_u16(),
-        status_text: status.canonical_reason().unwrap_or("").to_string(),
+        status,
+        status_text: status_text(status),
         duration_ms,
         size_bytes,
         headers,
@@ -179,12 +234,13 @@ async fn send_inner(req: RequestArgs) -> ResponseResult {
         body_base64: base64::engine::general_purpose::STANDARD.encode(&bytes),
         is_text,
         content_type,
-        final_url,
+        final_url: String::new(),
         error: None,
     }
 }
 
-#[tauri::command]
-pub async fn send_request(req: RequestArgs) -> ResponseResult {
-    send_inner(req).await
+/// `async` → 执行在 tauri 的线程池，不占主线程（窗口不冻）。
+#[tauri::command(async)]
+pub fn send_request(req: RequestArgs) -> ResponseResult {
+    send_inner(req)
 }

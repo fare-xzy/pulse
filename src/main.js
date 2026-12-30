@@ -1,4 +1,4 @@
-// 飞鸽 · FeiGe — 界面与交互（无框架，原生 ES module）
+// 脉搏 · Pulse — 界面与交互（无框架，原生 ES module）
 
 import { h, escapeHtml, toast, formatBytes, base64ToBytes, hexDump } from './dom.js';
 import * as api from './api.js';
@@ -73,8 +73,8 @@ function buildShell() {
     { class: 'topbar' },
     h('div', { class: 'brand' },
       h('span', { class: 'brand-mark' }, '🕊'),
-      h('span', { class: 'brand-name' }, '飞鸽'),
-      h('span', { class: 'brand-sub' }, 'FeiGe'),
+      h('span', { class: 'brand-name' }, '脉搏'),
+      h('span', { class: 'brand-sub' }, 'Pulse'),
     ),
     h('div', { class: 'topbar-spacer' }),
     els.envSelect,
@@ -726,7 +726,8 @@ function renderResponse(tab) {
 }
 
 function highlightJson(text) {
-  const esc = escapeHtml(text);
+  // 只转义 & < >（不能转义 " —— 正则要靠引号识别字符串）
+  const esc = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   return esc.replace(
     /("(?:\\u[a-fA-F0-9]{4}|\\[^u]|[^\\"])*"(?:\s*:)?|\b(?:true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g,
     (m) => {
@@ -1052,7 +1053,7 @@ async function init() {
   renderAll();
   if (!state.tabs.length) newTab();
   document.addEventListener('keydown', onGlobalKey);
-  window.addEventListener('error', (e) => console.error('[feige] 运行时错误', e.message));
+  window.addEventListener('error', (e) => console.error('[pulse] 运行时错误', e.message));
 }
 
 init().catch((e) => {

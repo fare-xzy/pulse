@@ -1,0 +1,106 @@
+# 脉搏 · Pulse — 功能规划（对标 Postman 接口测试）
+
+> 基准：Postman 桌面版 2025 全量能力（API Client + Tests + Runner + Mock/Monitor + Workspaces + AI）。
+> 目标定位：**本地、轻量、开箱即用的接口调试与接口测试工具**，能接住研发日常的 90% 场景，替代 Postman 日常使用。
+
+---
+
+## 一、Postman 能力全景
+
+### 1. 请求构建
+| 能力 | 说明 |
+|---|---|
+| 协议 | HTTP/HTTPS、GraphQL、gRPC、WebSocket、MQTT、SOAP/WSDL |
+| URL / Params | 查询参数表、路径变量 `:id`、自动编解码 |
+| Headers | 自动生成头（隐藏）、批量编辑（key:value 文本块） |
+| Body | none / form-data（文本+文件）/ x-www-form-urlencoded / raw（JSON、XML、HTML、Text、JS、任意）/ binary 文件 / GraphQL |
+| Auth | Inherit / No Auth / API Key(header 或 query) / Bearer / Basic / Digest / OAuth 1.0 / OAuth 2.0（授权码、客户端凭证、PKCE、刷新）/ Hawk / AWS Sig v4 / NTLM / Akamai / JWT |
+| Cookies | Cookie Jar、Cookie 编辑、响应 Set-Cookie 自动保存 |
+| Scripts | Pre-request Script + Post-response (Tests) Script，`pm.*` API + Chai 断言 + `pm.sendRequest` + `pm.execution.runRequest` + `pm.visualizer` + 动态变量 |
+| 请求设置 | 超时、跟随/最大重定向、TLS 校验、mTLS 客户端证书、HTTP/1.1 vs HTTP/2、代理、keep-alive |
+| 代码生成 | cURL / Java / Python / Go / JS / PHP / C# …（客户端与服务端片段） |
+| 文档 | 请求/集合描述、注释、发布文档 |
+
+### 2. 集合与变量
+- 集合（Collection）→ 文件夹（Folder）→ 请求，树形层级、搜索、拖拽排序
+- **变量 5 级作用域**：local > data(CSV) > environment > collection > global
+- **动态变量**：`$randomInt` `$guid` `$timestamp` `$isoTimestamp` `$randomUUID` `$randomEmail` `$randomFirstName` …
+- 多环境、快速切换、环境导入
+- 集合级 auth / scripts / variables，请求 `inherit`
+- 导入导出：Postman Collection v2.0/v2.1、OpenAPI/Swagger、WSDL、HAR、cURL、Insomnia、.env、YAML
+- 集合版本对比、集合状态、workspace / 团队协作 / 评论（云端）
+
+### 3. 测试与自动化
+- Tests 断言：`pm.test()` + Chai `pm.expect()` + JSON Schema 校验
+- **Collection Runner**：整集合批量跑、迭代次数、延迟、CSV/JSON 数据驱动、失败策略、结果汇总
+- 结果导出：JUnit XML、HTML、JSON
+- **CLI**（Newman / Postman CLI）：`postman run`，CI/CD 集成、private runner
+- 性能/负载测试（虚拟用户压测）
+- 请求链与变量传递、`pm.execution.runRequest` 复用请求
+- Flows 可视化流程编排
+
+### 4. Mock / 监控 / 智能
+- Examples 示例响应（多示例）、Mock Server（本地/云端）
+- Monitor 定时跑集合 + 告警
+- Postman API、MCP、AI（AI 生成请求/断言/文档、Postbot）、API Governance、Spec Hub、Insights
+
+---
+
+## 二、Pulse 现状（v0.1）
+
+已有：单 HTTP 请求、方法、URL↔Params 同步、Headers、Body(JSON/文本/urlencoded)、Auth(Bearer/Basic)、
+响应状态/耗时/大小/头/Cookies/JSON 美化高亮/二进制 hex、集合(仅一级)、历史、`{{变量}}`+环境、多标签页、设置(超时/重定向/TLS)。
+持久化：单 JSON 文件。
+
+**缺口**：测试能力（脚本/断言/Runner/数据驱动）为 0，无导入导出，无文件上传，Auth 只有 2 种，变量只有 environment 一级。
+
+---
+
+## 三、分阶段计划
+
+### P1 — 能真正替代 Postman 干活（优先）
+| # | 功能 | 为什么先做 | 量级 |
+|---|---|---|---|
+| 1 | **导入/导出 Postman Collection v2.1** | 迁移门槛归零，老大的 Postman 数据能直接搬进来 | M |
+| 2 | Body 补齐：multipart/（含文件上传）、binary、raw 任意类型 | 现在发不了文件上传接口 | M |
+| 3 | Auth 扩充：API Key(header/query)、Digest、OAuth2（客户端凭证/授权码 + token 缓存） | 真实接口鉴权不止 Bearer/Basic | M |
+| 4 | 变量体系完整：全局 / 集合 / 局部 + 5 级作用域解析 + 动态变量 + 集合级 auth/变量继承 | 环境变量串起来才能多环境真用 | M |
+| 5 | Cookie Jar：响应 Set-Cookie 自动存 → 后续请求自动带，可查看/编辑 | 登录态接口必用 | S |
+| 6 | 请求设置完整：HTTP 版本、最大重定向、代理、客户端证书 mTLS | 内网/自签/https 接口场景 | S |
+| 7 | 响应增强：保存为 Example、复制为 cURL、响应查找、保存到文件、XML/HTML 预览 | 日常高频 | M |
+| 8 | 集合文件夹层级（可嵌套）+ 搜索 + 拖拽排序 + 请求/集合描述 | 集合一大就乱 | M |
+| 9 | 代码生成：cURL / Java / Python / Go / JS | 研发拿来直接贴代码 | S |
+| 10 | 深/浅色主题 + 界面细节打磨 | 体验 | S |
+
+### P2 — "接口测试"本体（核心差异）
+| # | 功能 | 说明 | 量级 |
+|---|---|---|---|
+| 1 | **Pre-request / Post-response 脚本** | webview 里直接 `new Function` 跑 JS，实现 `pm.*` shim：`pm.response.json()/text()`、`pm.test`、`pm.expect`（Chai 风格轻量实现）、`pm.environment/globals/collectionVariables.set|get`、`pm.variables`、`pm.sendRequest`、`pm.response.to.have.status` 等；集合/文件夹级脚本继承 | L |
+| 2 | 测试结果面板 | 断言逐条 pass/fail + 错误信息 + 响应时间断言 | M |
+| 3 | **Collection Runner** | 跑集合/文件夹、迭代次数、延迟、CSV/JSON 数据驱动、失败继续/中止、结果汇总 | L |
+| 4 | 结果导出 & 历史 | JUnit XML / JSON / HTML 报告，测试历史对比 | M |
+
+### P3 — 自动化 / 工程化（按需）
+| # | 功能 | 说明 | 量级 |
+|---|---|---|---|
+| 1 | CLI：`pulse run collection.json` | Rust 独立二进制复用 reqwest；脚本引擎嵌 quickjs/boa（不依赖 Node） | L |
+| 2 | 本地 Mock Server | 按 Examples 起 mock 接口 | M |
+| 3 | 定时 Monitor | 本地 cron + 通知/Webhook | M |
+| 4 | 更多导入：OpenAPI / HAR / cURL / Insomnia / .env | | M |
+| 5 | 简化版 Flows（请求链 + 提取变量）+ GraphQL | | M/L |
+| 6 | 多协议：WebSocket / gRPC | | L |
+
+### P4 — 智能 / 可选
+- AI 生成请求/断言/文档（接 LLM）、MCP 暴露、压测（虚拟用户）、API 文档站生成
+
+### 明确不做（本地版）
+云同步、团队 workspace、评论协作、API Governance、Spec Hub、SaaS Monitor 告警体系、Postman 生态集成。
+
+---
+
+## 四、建议节奏
+
+1. **先 P1-1（导入 Postman 集合）**：立刻验证"能否替代"，也是自己数据的迁移入口。
+2. **P1-2/3/4/5/7** 成组做一次（请求能力补齐）。
+3. **然后 P2 全部**（脚本 + 断言 + Runner）—— 这才是"接口测试"跟 Postman 正面竞争的差距所在。
+4. P3 视 CI 需求再上，CLI 是团队化第一步。

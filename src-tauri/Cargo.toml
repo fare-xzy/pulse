@@ -1,12 +1,12 @@
 [package]
-name = "feige"
+name = "pulse"
 version = "0.1.0"
-description = "飞鸽 · FeiGe — 轻量接口测试工具"
+description = "脉搏 · Pulse — 轻量接口测试工具"
 authors = ["local"]
 edition = "2021"
 
 [lib]
-name = "feige_lib"
+name = "pulse_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
@@ -18,14 +18,8 @@ tauri-plugin-clipboard-manager = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
-reqwest = { version = "0.12", default-features = false, features = [
-    "rustls-tls-native-roots",
-    "json",
-    "gzip",
-    "brotli",
-    "deflate",
-    "cookies",
-] }
+# HTTP 客户端: ureq 3 (blocking, rustls+ring, 依赖轻); 本机 crates 缓存已有全部依赖可离线编译
+ureq = { version = "3.4", features = ["brotli"] }
 
 [profile.dev]
 incremental = false

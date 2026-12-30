@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "FeiGe",
+  "productName": "Pulse",
   "version": "0.1.0",
-  "identifier": "com.local.feige",
+  "identifier": "com.local.pulse",
   "build": {
     "frontendDist": "../src"
   },
@@ -10,7 +10,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "飞鸽 · FeiGe",
+        "title": "脉搏 · Pulse",
         "width": 1320,
         "height": 820,
         "minWidth": 1000,

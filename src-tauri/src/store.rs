@@ -1,5 +1,5 @@
 //! 本地持久化 — 一个 JSON 文件存全部数据（集合 / 环境 / 历史）。
-//! 放 app_data_dir/feige-data.json，明文可读可备份。
+//! 放 app_data_dir/pulse-data.json，明文可读可备份。
 
 use std::fs;
 use std::path::PathBuf;
@@ -8,7 +8,7 @@ use tauri::{AppHandle, Manager};
 fn data_file(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app.path().app_data_dir().map_err(|e| format!("取数据目录失败: {e}"))?;
     fs::create_dir_all(&dir).map_err(|e| format!("创建数据目录失败: {e}"))?;
-    Ok(dir.join("feige-data.json"))
+    Ok(dir.join("pulse-data.json"))
 }
 
 #[tauri::command(async)]
