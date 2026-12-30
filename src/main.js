@@ -1,0 +1,1062 @@
+// 飞鸽 · FeiGe — 界面与交互（无框架，原生 ES module）
+
+import { h, escapeHtml, toast, formatBytes, base64ToBytes, hexDump } from './dom.js';
+import * as api from './api.js';
+import {
+  db,
+  loadDb,
+  scheduleSave,
+  uid,
+  newRequest,
+  activeVars,
+  interpolate,
+  urlParams,
+  applyParams,
+  clampHistory,
+} from './store.js';
+
+const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
+const els = {};
+const state = {
+  tabs: [],
+  activeTabId: null,
+  sidebarTab: 'collections',
+  expanded: new Set(),
+};
+
+// ---------------------------------------------------------------- 工具
+
+function btoaUtf8(s) {
+  const bytes = new TextEncoder().encode(s);
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+
+function fmtTime(ts) {
+  const d = new Date(ts);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function recipeOf(draft) {
+  return {
+    id: draft.id,
+    name: draft.name,
+    method: draft.method,
+    url: draft.url,
+    params: draft.params,
+    headers: draft.headers,
+    bodyMode: draft.bodyMode,
+    bodyText: draft.bodyText,
+    bodyForm: draft.bodyForm,
+    auth: draft.auth,
+  };
+}
+
+function cloneDraft(d) {
+  return JSON.parse(JSON.stringify(d));
+}
+
+// ---------------------------------------------------------------- 外壳
+
+function buildShell() {
+  els.envSelect = h('select', { class: 'env-select', title: '当前环境' });
+  els.envSelect.addEventListener('change', () => {
+    db.activeEnvId = els.envSelect.value || null;
+    scheduleSave();
+    toast(db.activeEnvId ? '已切换到环境: ' + (db.environments.find((e) => e.id === db.activeEnvId)?.name || '') : '已关闭环境变量');
+  });
+
+  els.topbar = h(
+    'header',
+    { class: 'topbar' },
+    h('div', { class: 'brand' },
+      h('span', { class: 'brand-mark' }, '🕊'),
+      h('span', { class: 'brand-name' }, '飞鸽'),
+      h('span', { class: 'brand-sub' }, 'FeiGe'),
+    ),
+    h('div', { class: 'topbar-spacer' }),
+    els.envSelect,
+    h('button', { class: 'btn btn-ghost', onclick: openEnvModal, title: '管理环境变量' }, '环境变量'),
+    h('button', { class: 'btn btn-ghost', onclick: openSettingsModal, title: '设置' }, '设置'),
+  );
+
+  els.sidebar = h('aside', { class: 'sidebar' });
+  els.tabsBar = h('div', { class: 'tabs-bar' });
+  els.workspace = h('section', { class: 'workspace' });
+
+  const app = document.getElementById('app');
+  app.innerHTML = '';
+  app.append(
+    els.topbar,
+    h('div', { class: 'main' }, els.sidebar, h('div', { class: 'right' }, els.tabsBar, els.workspace)),
+  );
+}
+
+function renderAll() {
+  renderEnvSelect();
+  renderSidebar();
+  renderTabs();
+  renderWorkspace();
+}
+
+function renderEnvSelect() {
+  const sel = els.envSelect;
+  sel.innerHTML = '';
+  sel.append(h('option', { value: '' }, '无环境'));
+  for (const env of db.environments) sel.append(h('option', { value: env.id }, env.name));
+  sel.value = db.activeEnvId || '';
+}
+
+// ---------------------------------------------------------------- 侧栏
+
+function methodBadge(m) {
+  return h('span', { class: 'method-badge method-' + String(m || 'GET').toLowerCase() }, m || 'GET');
+}
+
+function renderSidebar() {
+  const s = els.sidebar;
+  s.innerHTML = '';
+  const bar = h(
+    'div',
+    { class: 'side-tabs' },
+    h('button', { class: 'side-tab' + (state.sidebarTab === 'collections' ? ' active' : ''), onclick: () => { state.sidebarTab = 'collections'; renderSidebar(); } }, '集合'),
+    h('button', { class: 'side-tab' + (state.sidebarTab === 'history' ? ' active' : ''), onclick: () => { state.sidebarTab = 'history'; renderSidebar(); } }, '历史'),
+  );
+  const body = h('div', { class: 'side-body' });
+  if (state.sidebarTab === 'collections') renderCollections(body);
+  else renderHistory(body);
+  s.append(bar, body);
+}
+
+function renderCollections(root) {
+  if (!db.collections.length) {
+    root.append(h('div', { class: 'empty-hint' }, '还没有集合。发送请求后点「保存到集合」，把常用接口存起来。'));
+  }
+  for (const col of db.collections) {
+    const open = state.expanded.has(col.id);
+    root.append(
+      h('div', { class: 'col-head', onclick: () => { open ? state.expanded.delete(col.id) : state.expanded.add(col.id); renderSidebar(); } },
+        h('span', { class: 'caret' }, open ? '▾' : '▸'),
+        h('span', { class: 'col-name' }, col.name),
+        h('span', { class: 'col-count' }, String(col.requests.length)),
+        h('button', { class: 'icon-btn', title: '删除集合', onclick: (e) => { e.stopPropagation(); confirmDeleteCollection(col); } }, '✕'),
+      ),
+    );
+    if (open) {
+      if (!col.requests.length) root.append(h('div', { class: 'col-empty' }, '（空）'));
+      for (const req of col.requests) {
+        root.append(
+          h('div', { class: 'req-item', title: req.url || '', onclick: () => openFromCollection(col.id, req) },
+            methodBadge(req.method),
+            h('span', { class: 'req-name' }, req.name || req.url || '未命名'),
+            h('button', { class: 'icon-btn req-del', title: '删除请求', onclick: (e) => { e.stopPropagation(); deleteRequest(col, req); } }, '✕'),
+          ),
+        );
+      }
+    }
+  }
+  root.append(h('button', { class: 'btn btn-ghost side-add', onclick: createCollection }, '＋ 新建集合'));
+}
+
+function renderHistory(root) {
+  if (!db.history.length) root.append(h('div', { class: 'empty-hint' }, '还没有请求记录。'));
+  for (const it of db.history) {
+    const cls = !it.ok ? 'err' : it.status < 300 ? 'ok' : it.status < 400 ? 'warn' : 'err';
+    root.append(
+      h('div', { class: 'hist-item', title: it.url, onclick: () => openFromHistory(it) },
+        methodBadge(it.method),
+        h('div', { class: 'hist-main' },
+          h('div', { class: 'hist-url' }, it.url),
+          h('div', { class: 'hist-meta' },
+            h('span', { class: 'hist-status ' + cls }, it.ok ? String(it.status || '') : '失败'),
+            h('span', {}, ` · ${it.durationMs || 0} ms · ${fmtTime(it.ts)}`),
+          ),
+        ),
+      ),
+    );
+  }
+  if (db.history.length) {
+    root.append(h('button', { class: 'btn btn-ghost side-add', onclick: clearHistory }, '清空历史'));
+  }
+}
+
+function createCollection() {
+  openModal('新建集合', h('div', { class: 'form-col' }, ...(() => {
+    const inp = h('input', { class: 'text-input', placeholder: '集合名称（如：用户服务）' });
+    const ok = h('button', { class: 'btn btn-primary', onclick: () => {
+      const name = inp.value.trim();
+      if (!name) { toast('请输入集合名称', 'err'); return; }
+      const col = { id: uid(), name, requests: [] };
+      db.collections.push(col);
+      state.expanded.add(col.id);
+      scheduleSave();
+      renderSidebar();
+      closeModal();
+      toast('已创建集合');
+    } }, '创建');
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') ok.click(); });
+    setTimeout(() => inp.focus(), 30);
+    return [inp, h('div', { class: 'modal-actions' }, h('button', { class: 'btn', onclick: closeModal }, '取消'), ok)];
+  })()));
+}
+
+function confirmDeleteCollection(col) {
+  openModal('删除集合', h('div', { class: 'form-col' },
+    h('div', {}, `确定删除集合「${col.name}」？其中 ${col.requests.length} 个请求会一起删除。`),
+    h('div', { class: 'modal-actions' },
+      h('button', { class: 'btn', onclick: closeModal }, '取消'),
+      h('button', { class: 'btn btn-danger', onclick: () => {
+        db.collections = db.collections.filter((c) => c.id !== col.id);
+        for (const tab of state.tabs) if (tab.collectionId === col.id) { tab.collectionId = null; tab.requestId = null; }
+        scheduleSave();
+        renderSidebar();
+        renderWorkspace();
+        closeModal();
+        toast('已删除集合');
+      } }, '删除'),
+    ),
+  ));
+}
+
+function deleteRequest(col, req) {
+  col.requests = col.requests.filter((r) => r.id !== req.id);
+  for (const tab of state.tabs) if (tab.requestId === req.id) { tab.requestId = null; tab.collectionId = null; }
+  scheduleSave();
+  renderSidebar();
+  renderWorkspace();
+  toast('已删除请求');
+}
+
+function clearHistory() {
+  db.history = [];
+  scheduleSave();
+  renderSidebar();
+  toast('历史已清空');
+}
+
+// ---------------------------------------------------------------- 标签页
+
+function makeTab(draft, meta = {}) {
+  return {
+    id: uid(),
+    requestId: meta.requestId || null,
+    collectionId: meta.collectionId || null,
+    draft: cloneDraft(draft),
+    response: null,
+    sending: false,
+    subTab: 'params',
+    respTab: 'body',
+    pretty: true,
+  };
+}
+
+function activeTab() {
+  return state.tabs.find((t) => t.id === state.activeTabId) || null;
+}
+
+function newTab(draft) {
+  const tab = makeTab(draft || newRequest());
+  state.tabs.push(tab);
+  state.activeTabId = tab.id;
+  renderTabs();
+  renderWorkspace();
+  return tab;
+}
+
+function openFromCollection(colId, req) {
+  const existing = state.tabs.find((t) => t.requestId === req.id);
+  if (existing) { activateTab(existing.id); return; }
+  const tab = makeTab(req, { requestId: req.id, collectionId: colId });
+  state.tabs.push(tab);
+  state.activeTabId = tab.id;
+  state.expanded.add(colId);
+  renderTabs();
+  renderSidebar();
+  renderWorkspace();
+}
+
+function openFromHistory(it) {
+  const draft = it.request || newRequest({ method: it.method, url: it.url });
+  const tab = makeTab(draft);
+  state.tabs.push(tab);
+  state.activeTabId = tab.id;
+  renderTabs();
+  renderWorkspace();
+}
+
+function activateTab(id) {
+  state.activeTabId = id;
+  renderTabs();
+  renderWorkspace();
+}
+
+function closeTab(id) {
+  const idx = state.tabs.findIndex((t) => t.id === id);
+  if (idx < 0) return;
+  state.tabs.splice(idx, 1);
+  if (state.activeTabId === id) {
+    const next = state.tabs[idx] || state.tabs[idx - 1] || null;
+    state.activeTabId = next ? next.id : null;
+  }
+  renderTabs();
+  renderWorkspace();
+}
+
+function renderTabs() {
+  els.tabsBar.innerHTML = '';
+  for (const tab of state.tabs) {
+    const active = tab.id === state.activeTabId;
+    els.tabsBar.append(
+      h('div', { class: 'tab' + (active ? ' active' : ''), onclick: () => activateTab(tab.id), title: tab.draft.url || '' },
+        methodBadge(tab.draft.method),
+        h('span', { class: 'tab-name' }, tab.draft.name && tab.draft.name !== '未命名请求' ? tab.draft.name : (tab.draft.url || '新请求')),
+        h('span', { class: 'tab-dirty' }, tab.requestId ? '' : '●'),
+        h('button', { class: 'icon-btn tab-close', onclick: (e) => { e.stopPropagation(); closeTab(tab.id); } }, '✕'),
+      ),
+    );
+  }
+  els.tabsBar.append(h('button', { class: 'tab-add', title: '新建请求 (⌘T)', onclick: () => newTab() }, '＋'));
+}
+
+// ---------------------------------------------------------------- 工作区
+
+function renderWorkspace() {
+  const w = els.workspace;
+  w.innerHTML = '';
+  const tab = activeTab();
+  if (!tab) {
+    w.append(h('div', { class: 'empty-hint big' }, '还没有打开的请求，点上方 ＋ 新建一个请求'));
+    return;
+  }
+  w.append(
+    renderRequestBar(tab),
+    renderSubTabs(tab),
+    h('div', { class: 'req-pane', id: 'req-pane' }, renderReqPaneContent(tab)),
+    h('div', { class: 'resp-pane', id: 'resp-pane' }, renderResponse(tab)),
+  );
+}
+
+function renderRequestBar(tab) {
+  const d = tab.draft;
+
+  const methodSel = h('select', { class: 'method-select method-' + String(d.method).toLowerCase(), title: '请求方法' },
+    METHODS.map((m) => h('option', { value: m }, m)));
+  methodSel.value = d.method;
+  methodSel.addEventListener('change', () => {
+    d.method = methodSel.value;
+    methodSel.className = 'method-select method-' + d.method.toLowerCase();
+    renderTabs();
+  });
+
+  const urlInput = h('input', {
+    class: 'url-input',
+    placeholder: '输入 URL，例如 https://api.example.com/users?page=1   （支持 {{变量}}）',
+    spellcheck: 'false',
+    autocomplete: 'off',
+  });
+  urlInput.value = d.url || '';
+  urlInput.addEventListener('input', () => {
+    d.url = urlInput.value;
+    d.params = urlParams(d.url);
+    refreshSubtabs(tab);
+  });
+  urlInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); sendActive(); }
+  });
+
+  const sendBtn = h('button', { class: 'btn btn-primary send-btn', onclick: sendActive, title: '发送 (⌘/Ctrl + Enter)' }, tab.sending ? '发送中…' : '发送');
+  if (tab.sending) sendBtn.disabled = true;
+
+  const saveBtn = h('button', { class: 'btn save-btn', onclick: saveCurrent, title: '保存到集合 (⌘/Ctrl + S)' }, tab.requestId ? '保存' : '保存到集合');
+
+  return h('div', { class: 'request-bar' }, methodSel, urlInput, sendBtn, saveBtn);
+}
+
+function renderSubTabs(tab) {
+  const d = tab.draft;
+  const activeParams = (d.params || []).filter((p) => p.enabled !== false && (p.key || p.value)).length;
+  const activeHeaders = (d.headers || []).filter((p) => p.enabled !== false && p.key).length;
+  const defs = [
+    ['params', 'Params' + (activeParams ? ` (${activeParams})` : '')],
+    ['headers', 'Headers' + (activeHeaders ? ` (${activeHeaders})` : '')],
+    ['body', 'Body' + (d.bodyMode !== 'none' ? ' ●' : '')],
+    ['auth', 'Auth' + (d.auth && d.auth.type !== 'none' ? ' ●' : '')],
+  ];
+  return h('div', { class: 'sub-tabs' },
+    defs.map(([id, label]) =>
+      h('button', {
+        class: 'sub-tab' + (tab.subTab === id ? ' active' : ''),
+        onclick: () => { tab.subTab = id; refreshSubtabs(tab); },
+      }, label),
+    ),
+  );
+}
+
+function refreshSubtabs(tab) {
+  const bar = els.workspace.querySelector('.sub-tabs');
+  if (bar) bar.replaceWith(renderSubTabs(tab));
+  const pane = document.getElementById('req-pane');
+  if (pane) {
+    pane.innerHTML = '';
+    pane.append(renderReqPaneContent(tab));
+  }
+}
+
+function renderReqPaneContent(tab) {
+  const d = tab.draft;
+  if (tab.subTab === 'params') {
+    return kvTable(d.params, {
+      placeholderKey: '参数名',
+      placeholderValue: '参数值',
+      onChange: () => {
+        d.url = applyParams(d.url, d.params);
+        const input = els.workspace.querySelector('.url-input');
+        if (input) input.value = d.url;
+        const bar = els.workspace.querySelector('.sub-tabs');
+        if (bar) bar.replaceWith(renderSubTabs(tab));
+      },
+    });
+  }
+  if (tab.subTab === 'headers') {
+    const wrap = h('div', { class: 'pane-col' });
+    wrap.append(h('div', { class: 'hint' }, '常用请求头可点右边快捷添加：'));
+    const quick = h('div', { class: 'quick-headers' },
+      ['Content-Type: application/json', 'Accept: application/json', 'Authorization: Bearer ', 'X-Request-Id: '].map((txt) => {
+        const [k, v] = txt.split(':').map((s) => s.trim());
+        return h('button', { class: 'chip', onclick: () => {
+          const exist = d.headers.find((r) => r.key.toLowerCase() === k.toLowerCase());
+          if (exist) { exist.value = v; exist.enabled = true; }
+          else d.headers.push({ key: k, value: v, enabled: true });
+          refreshSubtabs(tab);
+        } }, k + (v ? ' ✓' : ''));
+      }),
+    );
+    wrap.append(quick, kvTable(d.headers, {
+      placeholderKey: 'Header 名称',
+      placeholderValue: 'Header 值',
+      onChange: () => {
+        const bar = els.workspace.querySelector('.sub-tabs');
+        if (bar) bar.replaceWith(renderSubTabs(tab));
+      },
+    }));
+    return wrap;
+  }
+  if (tab.subTab === 'body') return renderBodyPane(tab);
+  if (tab.subTab === 'auth') return renderAuthPane(tab);
+  return h('div');
+}
+
+function kvTable(list, opts = {}) {
+  const wrap = h('div', { class: 'kv' });
+  const redraw = () => {
+    wrap.innerHTML = '';
+    (list || []).forEach((row, idx) => wrap.append(kvRow(row, idx, list, redraw, opts)));
+    wrap.append(
+      h('button', {
+        class: 'btn btn-ghost kv-add',
+        onclick: () => {
+          list.push({ key: '', value: '', enabled: true });
+          redraw();
+          const keys = wrap.querySelectorAll('.kv-key');
+          if (keys.length) keys[keys.length - 1].focus();
+        },
+      }, '＋ 添加'),
+    );
+  };
+  redraw();
+  return wrap;
+}
+
+function kvRow(row, idx, list, redraw, opts) {
+  const keyIn = h('input', {
+    class: 'kv-key',
+    placeholder: opts.placeholderKey || 'Key',
+    spellcheck: 'false',
+    oninput: (e) => { row.key = e.target.value; opts.onChange && opts.onChange(); },
+  });
+  keyIn.value = row.key || '';
+  const valIn = h('input', {
+    class: 'kv-val',
+    placeholder: opts.placeholderValue || 'Value',
+    spellcheck: 'false',
+    oninput: (e) => { row.value = e.target.value; opts.onChange && opts.onChange(); },
+  });
+  valIn.value = row.value ?? '';
+  const cb = h('input', { type: 'checkbox', class: 'kv-enable', title: '启用/停用' });
+  cb.checked = row.enabled !== false;
+  cb.addEventListener('change', () => { row.enabled = cb.checked; redraw(); opts.onChange && opts.onChange(); });
+  return h('div', { class: 'kv-row' + (row.enabled === false ? ' kv-off' : '') },
+    cb,
+    keyIn,
+    valIn,
+    h('button', {
+      class: 'icon-btn kv-del',
+      title: '删除',
+      onclick: () => { list.splice(idx, 1); redraw(); opts.onChange && opts.onChange(); },
+    }, '✕'),
+  );
+}
+
+function renderBodyPane(tab) {
+  const d = tab.draft;
+  const modes = [['none', '无'], ['json', 'JSON'], ['text', '纯文本'], ['form', '表单 urlencoded']];
+  const modeBar = h('div', { class: 'body-modes' },
+    modes.map(([id, label]) =>
+      h('button', {
+        class: 'chip' + (d.bodyMode === id ? ' active' : ''),
+        onclick: () => { d.bodyMode = id; refreshSubtabs(tab); },
+      }, label),
+    ),
+  );
+  const wrap = h('div', { class: 'body-pane' }, modeBar);
+  if (d.bodyMode === 'json' || d.bodyMode === 'text') {
+    const ta = h('textarea', {
+      class: 'body-textarea',
+      spellcheck: 'false',
+      placeholder: d.bodyMode === 'json' ? '{\n  "key": "value"\n}' : '请求体文本…',
+      oninput: (e) => { d.bodyText = e.target.value; },
+    });
+    ta.value = d.bodyText || '';
+    const tools = h('div', { class: 'body-tools' });
+    if (d.bodyMode === 'json') {
+      tools.append(
+        h('button', { class: 'btn btn-ghost', onclick: () => {
+          try {
+            d.bodyText = JSON.stringify(JSON.parse(ta.value || 'null'), null, 2);
+            ta.value = d.bodyText;
+            toast('已格式化');
+          } catch (e) { toast('JSON 格式有误: ' + e.message, 'err'); }
+        } }, '格式化 JSON'),
+        h('button', { class: 'btn btn-ghost', onclick: () => {
+          try { d.bodyText = JSON.stringify(JSON.parse(ta.value || 'null')); ta.value = d.bodyText; toast('已压缩'); }
+          catch (e) { toast('JSON 格式有误: ' + e.message, 'err'); }
+        } }, '压缩'),
+      );
+    }
+    wrap.append(tools, ta);
+  } else if (d.bodyMode === 'form') {
+    wrap.append(h('div', { class: 'hint' }, '发送时拼成 a=1&b=2，并自动设置 Content-Type: application/x-www-form-urlencoded'));
+    wrap.append(kvTable(d.bodyForm, { placeholderKey: '字段名', placeholderValue: '字段值' }));
+  } else {
+    wrap.append(h('div', { class: 'hint' }, '不发请求体'));
+  }
+  return wrap;
+}
+
+function renderAuthPane(tab) {
+  const a = tab.draft.auth || { type: 'none', token: '', username: '', password: '' };
+  tab.draft.auth = a;
+  const wrap = h('div', { class: 'auth-pane' });
+  const sel = h('select', { class: 'auth-type' },
+    [['none', '无'], ['bearer', 'Bearer Token'], ['basic', 'Basic 认证']].map(([v, l]) => h('option', { value: v }, l)));
+  sel.value = a.type || 'none';
+  sel.addEventListener('change', () => { a.type = sel.value; refreshSubtabs(tab); });
+  wrap.append(h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '认证方式'), sel));
+  if (a.type === 'bearer') {
+    const inp = h('input', { class: 'text-input', placeholder: 'Token（不需要手写 Bearer 前缀）', spellcheck: 'false', oninput: (e) => { a.token = e.target.value; } });
+    inp.value = a.token || '';
+    wrap.append(h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, 'Token'), inp));
+    wrap.append(h('div', { class: 'hint' }, '发送时自动加请求头：Authorization: Bearer <token>'));
+  } else if (a.type === 'basic') {
+    const u = h('input', { class: 'text-input', placeholder: '用户名', spellcheck: 'false', oninput: (e) => { a.username = e.target.value; } });
+    u.value = a.username || '';
+    const p = h('input', { class: 'text-input', placeholder: '密码', type: 'password', oninput: (e) => { a.password = e.target.value; } });
+    p.value = a.password || '';
+    wrap.append(
+      h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '用户名'), u),
+      h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '密码'), p),
+      h('div', { class: 'hint' }, '发送时自动加请求头：Authorization: Basic base64(user:pass)'),
+    );
+  } else {
+    wrap.append(h('div', { class: 'hint' }, '不添加认证头'));
+  }
+  return wrap;
+}
+
+// ---------------------------------------------------------------- 发送
+
+async function sendActive() {
+  const tab = activeTab();
+  if (!tab || tab.sending) return;
+  const d = tab.draft;
+  const vars = activeVars();
+
+  let url = interpolate((d.url || '').trim(), vars);
+  if (!url) { toast('请先填写 URL', 'err'); return; }
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) url = 'http://' + url;
+
+  const headers = [];
+  const seenLower = new Set();
+  for (const row of d.headers || []) {
+    if (row.enabled === false || !row.key) continue;
+    const k = interpolate(row.key, vars);
+    headers.push([k, interpolate(row.value ?? '', vars)]);
+    seenLower.add(k.toLowerCase());
+  }
+  if (d.auth?.type === 'bearer' && d.auth.token && !seenLower.has('authorization')) {
+    headers.push(['Authorization', 'Bearer ' + interpolate(d.auth.token, vars)]);
+    seenLower.add('authorization');
+  }
+  if (d.auth?.type === 'basic' && !seenLower.has('authorization')) {
+    headers.push(['Authorization', 'Basic ' + btoaUtf8(`${interpolate(d.auth.username || '', vars)}:${interpolate(d.auth.password || '', vars)}`)]);
+    seenLower.add('authorization');
+  }
+
+  let body = null;
+  const hasCT = seenLower.has('content-type');
+  if (d.bodyMode === 'json') {
+    const text = interpolate(d.bodyText || '', vars);
+    if (text.trim() !== '') {
+      body = text;
+      if (!hasCT) { headers.push(['Content-Type', 'application/json']); seenLower.add('content-type'); }
+    }
+  } else if (d.bodyMode === 'text') {
+    const text = interpolate(d.bodyText || '', vars);
+    if (text !== '') body = text;
+  } else if (d.bodyMode === 'form') {
+    const pairs = (d.bodyForm || []).filter((p) => p.enabled !== false && (p.key || p.value));
+    if (pairs.length) {
+      body = pairs.map((p) => `${encodeURIComponent(interpolate(p.key || '', vars))}=${encodeURIComponent(interpolate(p.value ?? '', vars))}`).join('&');
+      if (!hasCT) { headers.push(['Content-Type', 'application/x-www-form-urlencoded']); seenLower.add('content-type'); }
+    }
+  }
+
+  tab.sending = true;
+  const sendBtn = els.workspace.querySelector('.send-btn');
+  if (sendBtn) { sendBtn.disabled = true; sendBtn.textContent = '发送中…'; }
+  const pane = document.getElementById('resp-pane');
+  if (pane) { pane.innerHTML = ''; pane.append(h('div', { class: 'resp-wait' }, '⏳ 请求发送中…')); }
+
+  let resp;
+  try {
+    resp = await api.sendRequest({
+      method: d.method,
+      url,
+      headers,
+      body,
+      timeoutMs: Number(db.settings.timeoutMs) || 60000,
+      followRedirects: db.settings.followRedirects !== false,
+      verifyTls: db.settings.verifyTls !== false,
+    });
+  } catch (e) {
+    resp = { ok: false, status: 0, statusText: '', durationMs: 0, sizeBytes: 0, headers: [], bodyText: '', bodyBase64: '', isText: true, contentType: '', finalUrl: '', error: String(e) };
+  }
+
+  tab.sending = false;
+  tab.response = resp;
+  tab.respTab = 'body';
+  tab.pretty = true;
+
+  db.history.unshift({
+    id: uid(),
+    ts: Date.now(),
+    method: d.method,
+    url,
+    status: resp.status,
+    ok: resp.ok,
+    durationMs: resp.durationMs,
+    request: JSON.parse(JSON.stringify(recipeOf(d))),
+  });
+  clampHistory();
+  scheduleSave();
+
+  if (state.activeTabId === tab.id) {
+    const btn = els.workspace.querySelector('.send-btn');
+    if (btn) { btn.disabled = false; btn.textContent = '发送'; }
+    refreshResponse(tab);
+  }
+  renderSidebar();
+}
+
+function refreshResponse(tab) {
+  const pane = document.getElementById('resp-pane');
+  if (!pane) return;
+  pane.innerHTML = '';
+  pane.append(renderResponse(tab));
+}
+
+// ---------------------------------------------------------------- 响应面板
+
+function renderResponse(tab) {
+  const wrap = h('div', { class: 'resp-wrap' });
+  const r = tab.response;
+  if (tab.sending) return h('div', { class: 'resp-wait' }, '⏳ 请求发送中…');
+  if (!r) return h('div', { class: 'resp-empty' }, '点击「发送」后在这里查看响应');
+  if (!r.ok) {
+    wrap.append(
+      h('div', { class: 'resp-head' }, h('span', { class: 'badge badge-err' }, '请求失败')),
+      h('pre', { class: 'resp-error' }, r.error || '未知错误'),
+    );
+    return wrap;
+  }
+
+  const cls = r.status < 300 ? 'ok' : r.status < 400 ? 'warn' : 'err';
+  const cookies = (r.headers || []).filter(([k]) => k.toLowerCase() === 'set-cookie');
+
+  const tabDefs = [['body', '响应体'], ['headers', `响应头 (${(r.headers || []).length})`]];
+  if (cookies.length) tabDefs.push(['cookies', `Cookies (${cookies.length})`]);
+  const rt = tab.respTab === 'cookies' && !cookies.length ? 'body' : tab.respTab || 'body';
+
+  const head = h('div', { class: 'resp-head' },
+    h('span', { class: 'badge badge-' + cls }, `${r.status} ${r.statusText || ''}`.trim()),
+    h('span', { class: 'resp-meta' }, `${r.durationMs} ms`),
+    h('span', { class: 'resp-meta' }, formatBytes(r.sizeBytes)),
+    r.contentType ? h('span', { class: 'resp-meta resp-ct' }, r.contentType) : null,
+    r.finalUrl ? h('span', { class: 'resp-meta resp-final', title: r.finalUrl }, r.finalUrl) : null,
+  );
+
+  const tabBar = h('div', { class: 'resp-tabs' },
+    tabDefs.map(([id, label]) =>
+      h('button', {
+        class: 'sub-tab' + (rt === id ? ' active' : ''),
+        onclick: () => { tab.respTab = id; refreshResponse(tab); },
+      }, label),
+    ),
+  );
+
+  let content;
+  if (rt === 'headers') content = renderRespHeaders(r);
+  else if (rt === 'cookies') content = renderRespCookies(cookies);
+  else content = renderRespBody(r, tab);
+
+  wrap.append(head, tabBar, h('div', { class: 'resp-content' }, content));
+  return wrap;
+}
+
+function highlightJson(text) {
+  const esc = escapeHtml(text);
+  return esc.replace(
+    /("(?:\\u[a-fA-F0-9]{4}|\\[^u]|[^\\"])*"(?:\s*:)?|\b(?:true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g,
+    (m) => {
+      let cls = 'j-num';
+      if (m.startsWith('"')) cls = /:\s*$/.test(m) ? 'j-key' : 'j-str';
+      else if (m === 'true' || m === 'false') cls = 'j-bool';
+      else if (m === 'null') cls = 'j-null';
+      return `<span class="${cls}">${m}</span>`;
+    },
+  );
+}
+
+function renderRespBody(r, tab) {
+  const wrap = h('div', { class: 'resp-body' });
+  if (!r.isText) {
+    const bytes = base64ToBytes(r.bodyBase64);
+    wrap.append(h('div', { class: 'hint' }, `二进制响应体（${r.contentType || '未知类型'}，${formatBytes(r.sizeBytes)}）— 十六进制预览：`));
+    wrap.append(h('pre', { class: 'hex' }, hexDump(bytes, 2048)));
+    return wrap;
+  }
+  const text = r.bodyText || '';
+  let pretty = null;
+  try { pretty = JSON.stringify(JSON.parse(text), null, 2); } catch { /* 非 JSON */ }
+  const showPretty = pretty != null && tab.pretty;
+  const pre = h('pre', { class: 'code' });
+  if (showPretty) pre.innerHTML = highlightJson(pretty);
+  else pre.textContent = text;
+  const tools = h('div', { class: 'resp-tools' },
+    pretty != null
+      ? h('button', { class: 'chip' + (tab.pretty ? ' active' : ''), onclick: () => { tab.pretty = !tab.pretty; refreshResponse(tab); } }, tab.pretty ? '已美化' : '已原始')
+      : null,
+    h('button', { class: 'btn btn-ghost', onclick: async () => { if (await api.copyText(text)) toast('已复制响应体'); } }, '复制'),
+  );
+  wrap.append(tools, pre);
+  return wrap;
+}
+
+function renderRespHeaders(r) {
+  return h('div', { class: 'kv resp-kv' },
+    (r.headers || []).map(([k, v]) =>
+      h('div', { class: 'kv-row resp-kvrow' },
+        h('span', { class: 'resp-hk' }, k),
+        h('span', { class: 'resp-hv' }, v),
+        h('button', { class: 'icon-btn', title: '复制值', onclick: async () => { if (await api.copyText(v)) toast('已复制'); } }, '⧉'),
+      ),
+    ),
+  );
+}
+
+function renderRespCookies(cookies) {
+  return h('div', { class: 'kv' },
+    cookies.map(([, v]) =>
+      h('div', { class: 'resp-kvrow' },
+        h('span', { class: 'resp-hk' }, v.split('=')[0] || 'cookie'),
+        h('span', { class: 'resp-hv' }, v),
+      ),
+    ),
+  );
+}
+
+// ---------------------------------------------------------------- 保存到集合
+
+function saveCurrent() {
+  const tab = activeTab();
+  if (!tab) return;
+  if (tab.requestId && tab.collectionId) {
+    const col = db.collections.find((c) => c.id === tab.collectionId);
+    const req = col && col.requests.find((r) => r.id === tab.requestId);
+    if (req) {
+      Object.assign(req, recipeOf(tab.draft));
+      req.id = tab.requestId;
+      scheduleSave();
+      renderSidebar();
+      renderTabs();
+      toast('已保存');
+      return;
+    }
+  }
+  openSaveModal(tab);
+}
+
+function openSaveModal(tab) {
+  const content = h('div', { class: 'form-col' });
+  const nameInput = h('input', { class: 'text-input', placeholder: '请求名称（如：获取用户列表）' });
+  nameInput.value = tab.draft.name && tab.draft.name !== '未命名请求' ? tab.draft.name : '';
+  const colSel = h('select', { class: 'text-input' });
+  for (const c of db.collections) colSel.append(h('option', { value: c.id }, c.name));
+  colSel.append(h('option', { value: '__new__' }, '＋ 新建集合…'));
+  colSel.value = db.collections.length ? db.collections[0].id : '__new__';
+  const newColInput = h('input', { class: 'text-input', placeholder: '新集合名称' });
+  newColInput.style.display = colSel.value === '__new__' ? '' : 'none';
+  colSel.addEventListener('change', () => { newColInput.style.display = colSel.value === '__new__' ? '' : 'none'; });
+
+  const doSave = () => {
+    const name = nameInput.value.trim() || (tab.draft.url ? tab.draft.url.slice(0, 60) : '未命名请求');
+    let colId = colSel.value;
+    if (colId === '__new__') {
+      const colName = newColInput.value.trim();
+      if (!colName) { toast('请输入新集合名称', 'err'); return; }
+      const col = { id: uid(), name: colName, requests: [] };
+      db.collections.push(col);
+      colId = col.id;
+    }
+    const col = db.collections.find((c) => c.id === colId);
+    const reqObj = { ...recipeOf(tab.draft), name };
+    if (tab.requestId) {
+      const exist = col.requests.find((r) => r.id === tab.requestId);
+      if (exist) { Object.assign(exist, reqObj); }
+      else { col.requests.push(reqObj); }
+    } else {
+      reqObj.id = reqObj.id || uid();
+      col.requests.push(reqObj);
+    }
+    tab.requestId = reqObj.id;
+    tab.collectionId = col.id;
+    tab.draft.name = name;
+    state.expanded.add(col.id);
+    scheduleSave();
+    renderSidebar();
+    renderTabs();
+    renderWorkspace();
+    closeModal();
+    toast('已保存到集合「' + col.name + '」');
+  };
+
+  content.append(
+    h('label', { class: 'form-label' }, '请求名称'), nameInput,
+    h('label', { class: 'form-label' }, '保存到集合'), colSel, newColInput,
+    h('div', { class: 'modal-actions' },
+      h('button', { class: 'btn', onclick: closeModal }, '取消'),
+      h('button', { class: 'btn btn-primary', onclick: doSave }, '保存'),
+    ),
+  );
+  openModal('保存到集合', content);
+  setTimeout(() => nameInput.focus(), 30);
+}
+
+// ---------------------------------------------------------------- 环境变量
+
+function openEnvModal() {
+  let editId = db.activeEnvId || (db.environments[0] && db.environments[0].id) || null;
+  const root = h('div', { class: 'env-modal' });
+  const left = h('div', { class: 'env-list' });
+  const right = h('div', { class: 'env-detail' });
+
+  const render = () => {
+    left.innerHTML = '';
+    for (const env of db.environments) {
+      left.append(
+        h('div', {
+          class: 'env-item' + (env.id === editId ? ' active' : ''),
+          onclick: () => { editId = env.id; render(); },
+        },
+          h('span', {}, env.name),
+          env.id === db.activeEnvId ? h('span', { class: 'env-using' }, '使用中') : null,
+        ),
+      );
+    }
+    left.append(h('button', { class: 'btn btn-ghost', onclick: () => {
+      const env = { id: uid(), name: '新环境', vars: [{ key: '', value: '', enabled: true }] };
+      db.environments.push(env);
+      editId = env.id;
+      scheduleSave();
+      renderEnvSelect();
+      render();
+    } }, '＋ 新建环境'));
+
+    right.innerHTML = '';
+    const env = db.environments.find((e) => e.id === editId);
+    if (!env) {
+      right.append(h('div', { class: 'empty-hint' }, '点左侧「新建环境」来创建一组变量'));
+      return;
+    }
+    const nameIn = h('input', { class: 'text-input', placeholder: '环境名称' });
+    nameIn.value = env.name || '';
+    nameIn.addEventListener('input', () => { env.name = nameIn.value; scheduleSave(); renderEnvSelect(); renderLeftOnly(); });
+    const renderLeftOnly = () => {
+      left.innerHTML = '';
+      for (const e2 of db.environments) {
+        left.append(h('div', { class: 'env-item' + (e2.id === editId ? ' active' : ''), onclick: () => { editId = e2.id; render(); } },
+          h('span', {}, e2.name),
+          e2.id === db.activeEnvId ? h('span', { class: 'env-using' }, '使用中') : null,
+        ));
+      }
+      left.append(h('button', { class: 'btn btn-ghost', onclick: () => {
+        const e3 = { id: uid(), name: '新环境', vars: [] };
+        db.environments.push(e3); editId = e3.id; scheduleSave(); renderEnvSelect(); render();
+      } }, '＋ 新建环境'));
+    };
+    const delBtn = h('button', { class: 'btn btn-danger', onclick: () => {
+      db.environments = db.environments.filter((e2) => e2.id !== env.id);
+      if (db.activeEnvId === env.id) db.activeEnvId = null;
+      editId = db.environments[0] ? db.environments[0].id : null;
+      scheduleSave();
+      renderEnvSelect();
+      render();
+      toast('已删除环境');
+    } }, '删除环境');
+    const useBtn = h('button', { class: 'btn' + (db.activeEnvId === env.id ? ' btn-primary' : ''), onclick: () => {
+      db.activeEnvId = db.activeEnvId === env.id ? null : env.id;
+      scheduleSave();
+      renderEnvSelect();
+      render();
+    } }, db.activeEnvId === env.id ? '取消使用' : '设为当前环境');
+
+    right.append(
+      h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '名称'), nameIn),
+      h('div', { class: 'env-btns' }, useBtn, delBtn),
+      h('div', { class: 'hint' }, '在 URL / Header / Body 里写 {{变量名}}，发送时会替换成当前环境的值。'),
+      kvTable(env.vars, { placeholderKey: '变量名', placeholderValue: '值', onChange: () => scheduleSave() }),
+    );
+  };
+
+  root.append(left, right);
+  render();
+  openModal('环境变量', root, { width: 720 });
+}
+
+// ---------------------------------------------------------------- 设置
+
+function openSettingsModal() {
+  const s = db.settings;
+  const timeoutIn = h('input', { class: 'text-input', type: 'number', min: '100', step: '1000' });
+  timeoutIn.value = String(s.timeoutMs || 60000);
+  timeoutIn.addEventListener('input', () => { s.timeoutMs = Math.max(100, Number(timeoutIn.value) || 60000); scheduleSave(); });
+
+  const followCb = h('input', { type: 'checkbox' });
+  followCb.checked = s.followRedirects !== false;
+  followCb.addEventListener('change', () => { s.followRedirects = followCb.checked; scheduleSave(); });
+
+  const verifyCb = h('input', { type: 'checkbox' });
+  verifyCb.checked = s.verifyTls !== false;
+  verifyCb.addEventListener('change', () => { s.verifyTls = verifyCb.checked; scheduleSave(); });
+
+  const pathBox = h('input', { class: 'text-input', readonly: true });
+  api.dataFilePath().then((p) => { pathBox.value = p; }).catch(() => {});
+
+  const content = h('div', { class: 'form-col' },
+    h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '超时 (毫秒)'), timeoutIn),
+    h('label', { class: 'check-row' }, followCb, '自动跟随重定向'),
+    h('label', { class: 'check-row' }, verifyCb, '校验 HTTPS 证书（关闭可访问自签名 / 内网证书站点）'),
+    h('div', { class: 'form-label' }, '数据文件'),
+    pathBox,
+    h('div', { class: 'hint' }, '集合、环境、历史全部存在这一个 JSON 文件里，可直接复制备份。'),
+  );
+  openModal('设置', content, { width: 560 });
+}
+
+// ---------------------------------------------------------------- Modal
+
+function openModal(title, contentEl, opts = {}) {
+  closeModal();
+  const root = document.getElementById('modal-root');
+  const card = h('div', { class: 'modal-card' + (opts.width ? '' : '') },
+    h('div', { class: 'modal-head' },
+      h('span', { class: 'modal-title' }, title),
+      h('button', { class: 'icon-btn', onclick: closeModal }, '✕'),
+    ),
+    h('div', { class: 'modal-body' }, contentEl),
+  );
+  if (opts.width) card.style.width = opts.width + 'px';
+  const overlay = h('div', { class: 'modal-overlay' }, card);
+  overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) closeModal(); });
+  root.append(overlay);
+  document.addEventListener('keydown', escClose);
+}
+
+function escClose(e) {
+  if (e.key === 'Escape') closeModal();
+}
+
+export function closeModal() {
+  const root = document.getElementById('modal-root');
+  if (root) root.innerHTML = '';
+  document.removeEventListener('keydown', escClose);
+}
+
+// ---------------------------------------------------------------- 快捷键 & 启动
+
+function onGlobalKey(e) {
+  const mod = e.metaKey || e.ctrlKey;
+  if (!mod) return;
+  const k = e.key.toLowerCase();
+  if (k === 'enter') { e.preventDefault(); sendActive(); }
+  else if (k === 's') { e.preventDefault(); saveCurrent(); }
+  else if (k === 't') { e.preventDefault(); newTab(); }
+}
+
+function seedIfEmpty() {
+  if (db.collections.length || db.environments.length) return;
+  db.environments.push({
+    id: uid(),
+    name: '示例环境',
+    vars: [
+      { key: 'base_url', value: 'https://httpbin.org', enabled: true },
+      { key: 'token', value: '', enabled: true },
+    ],
+  });
+  db.collections.push({
+    id: uid(),
+    name: '示例',
+    requests: [
+      newRequest({ id: uid(), name: 'GET 查询参数', method: 'GET', url: '{{base_url}}/get?page=1&size=10' }),
+      newRequest({
+        id: uid(),
+        name: 'POST JSON',
+        method: 'POST',
+        url: '{{base_url}}/post',
+        bodyMode: 'json',
+        bodyText: '{\n  "name": "阿恒",\n  "tags": ["api", "test"]\n}',
+      }),
+    ],
+  });
+  scheduleSave();
+}
+
+async function init() {
+  await loadDb();
+  seedIfEmpty();
+  buildShell();
+  state.expanded.add(db.collections[0]?.id);
+  for (const c of db.collections) state.expanded.add(c.id);
+  renderAll();
+  if (!state.tabs.length) newTab();
+  document.addEventListener('keydown', onGlobalKey);
+  window.addEventListener('error', (e) => console.error('[feige] 运行时错误', e.message));
+}
+
+init().catch((e) => {
+  console.error(e);
+  const app = document.getElementById('app');
+  if (app) app.textContent = '启动失败: ' + (e && e.message ? e.message : String(e));
+});

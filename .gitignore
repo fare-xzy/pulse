@@ -1,0 +1,9 @@
+# Rust / Tauri
+src-tauri/target/
+src-tauri/gen/
+
+# macOS
+.DS_Store
+
+# node (如果以后加工具链)
+node_modules/
