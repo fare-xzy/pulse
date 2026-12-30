@@ -21,7 +21,8 @@ import {
   countRequests,
 } from './store.js';
 import { fromPostman, toPostman } from './postman.js';
-import { runOne } from './run.js';
+import { runOne, buildRequest } from './run.js';
+import { GENERATORS, toCurl } from './codegen.js';
 import { flattenRequests, parseDataFile, buildJUnit, buildHtmlReport } from './runner.js';
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
@@ -534,7 +535,9 @@ function renderRequestBar(tab) {
 
   const saveBtn = h('button', { class: 'btn save-btn', onclick: saveCurrent, title: '保存到集合 (⌘/Ctrl + S)' }, tab.requestId ? '保存' : '保存到集合');
 
-  return h('div', { class: 'request-bar' }, methodSel, urlInput, sendBtn, saveBtn);
+  return h('div', { class: 'request-bar' }, methodSel, urlInput, sendBtn, saveBtn,
+    h('button', { class: 'btn btn-ghost code-btn', title: '生成代码 (cURL / JS / Python / Java / Go)', onclick: () => openCodeModal(tab) }, '代码'),
+  );
 }
 
 function renderSubTabs(tab) {
@@ -934,6 +937,7 @@ async function sendActive() {
   });
 
   tab.sending = false;
+  tab.lastBuilt = out.built || null;
   if (out.aborted) {
     tab.response = { ok: false, status: 0, statusText: '', durationMs: 0, sizeBytes: 0, headers: [], bodyText: '', bodyBase64: '', isText: true, contentType: '', finalUrl: '', error: out.error || '请求未发出' };
     tab.testResults = [];
@@ -1089,14 +1093,78 @@ function renderRespBody(r, tab) {
   const pre = h('pre', { class: 'code' });
   if (showPretty) pre.innerHTML = highlightJson(pretty);
   else pre.textContent = text;
+  const findIn = h('input', { class: 'find-input', placeholder: '查找…', spellcheck: 'false' });
+  const findInfo = h('span', { class: 'find-info' });
+  findIn.addEventListener('input', () => {
+    const q = findIn.value;
+    if (!q) {
+      if (showPretty) pre.innerHTML = highlightJson(pretty);
+      else pre.textContent = text;
+      findInfo.textContent = '';
+      return;
+    }
+    const src = showPretty ? pretty : text;
+    const low = src.toLowerCase();
+    const needle = q.toLowerCase();
+    let out = '';
+    let i = 0;
+    let count = 0;
+    for (;;) {
+      const idx = low.indexOf(needle, i);
+      if (idx < 0) { out += escapeHtml(src.slice(i)); break; }
+      out += escapeHtml(src.slice(i, idx)) + '<mark>' + escapeHtml(src.slice(idx, idx + needle.length)) + '</mark>';
+      i = idx + needle.length;
+      count += 1;
+    }
+    pre.innerHTML = out;
+    findInfo.textContent = `${count} 处`;
+  });
+
   const tools = h('div', { class: 'resp-tools' },
     pretty != null
       ? h('button', { class: 'chip' + (tab.pretty ? ' active' : ''), onclick: () => { tab.pretty = !tab.pretty; refreshResponse(tab); } }, tab.pretty ? '已美化' : '已原始')
       : null,
     h('button', { class: 'btn btn-ghost', onclick: async () => { if (await api.copyText(text)) toast('已复制响应体'); } }, '复制'),
+    h('button', { class: 'btn btn-ghost', onclick: async () => {
+      let built = tab.lastBuilt;
+      if (!built) built = await buildRequest(tab.draft, { ...activeVars(tab.collectionId), ...(tab.localVars || {}) });
+      if (built && (await api.copyText(toCurl(built)))) toast('已复制为 cURL');
+    } }, '复制 cURL'),
+    h('button', { class: 'btn btn-ghost', onclick: async () => {
+      const ext = (r.contentType || '').includes('json') ? 'json' : 'txt';
+      const path = await api.saveTextFileDialog(`response.${ext}`);
+      if (!path) return;
+      try { await api.writeTextFile(path, text); toast('已保存到 ' + path); }
+      catch (e) { toast('保存失败: ' + (e && e.message ? e.message : e), 'err'); }
+    } }, '保存到文件'),
+    h('span', { class: 'resp-tools-spacer' }),
+    findIn,
+    findInfo,
   );
   wrap.append(tools, pre);
   return wrap;
+}
+
+function openCodeModal(tab) {
+  const vars = { ...activeVars(tab.collectionId), ...(tab.localVars || {}) };
+  buildRequest(tab.draft, vars).then((built) => {
+    const sel = h('select', { class: 'text-input' }, GENERATORS.map(([id, label]) => h('option', { value: id }, label)));
+    const pre = h('pre', { class: 'code codegen-pre' });
+    const render = () => {
+      const g = GENERATORS.find(([id]) => id === sel.value) || GENERATORS[0];
+      pre.textContent = g[2](built);
+    };
+    sel.addEventListener('change', render);
+    render();
+    openModal('生成代码 · ' + built.method + ' ' + (built.url || ''), h('div', { class: 'form-col' },
+      h('div', { class: 'field-row' },
+        h('span', { class: 'field-label' }, '语言'), sel,
+        h('button', { class: 'btn', onclick: async () => { if (await api.copyText(pre.textContent)) toast('已复制代码'); } }, '复制'),
+      ),
+      pre,
+      h('div', { class: 'hint' }, '生成前会自动替换 {{变量}} 并补上鉴权头 / Cookie / Content-Type。'),
+    ), { width: 760 });
+  }).catch((e) => toast('生成失败: ' + (e && e.message ? e.message : e), 'err'));
 }
 
 function renderRespHeaders(r) {
@@ -1527,6 +1595,10 @@ function openSettingsModal() {
   const pathBox = h('input', { class: 'text-input', readonly: true });
   api.dataFilePath().then((p) => { pathBox.value = p; }).catch(() => {});
 
+  const proxyIn = h('input', { class: 'text-input', placeholder: '如 http://127.0.0.1:7890（可空）' });
+  proxyIn.value = s.proxy || '';
+  proxyIn.addEventListener('input', () => { s.proxy = proxyIn.value; scheduleSave(); });
+
   const cookieLabel = h('div', { class: 'hint' });
   const refreshCookieLabel = () => {
     const n = (db.cookies || []).length;
@@ -1540,6 +1612,7 @@ function openSettingsModal() {
     h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '超时 (毫秒)'), timeoutIn),
     h('label', { class: 'check-row' }, followCb, '自动跟随重定向'),
     h('label', { class: 'check-row' }, verifyCb, '校验 HTTPS 证书（关闭可访问自签名 / 内网证书站点）'),
+    h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '代理'), proxyIn),
     h('div', { class: 'field-row' },
       h('span', { class: 'field-label' }, 'Cookie'),
       h('button', { class: 'btn', onclick: () => { db.cookies = []; scheduleSave(); refreshCookieLabel(); toast('已清空 Cookie'); } }, '清空 Cookie'),

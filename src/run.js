@@ -133,6 +133,7 @@ export function sendBuilt(built) {
     timeoutMs: Number(db.settings.timeoutMs) || 60000,
     followRedirects: db.settings.followRedirects !== false,
     verifyTls: db.settings.verifyTls !== false,
+    proxy: db.settings.proxy || '',
   });
 }
 

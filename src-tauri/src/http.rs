@@ -38,6 +38,8 @@ pub struct RequestArgs {
     pub follow_redirects: Option<bool>,
     #[serde(default)]
     pub verify_tls: Option<bool>,
+    #[serde(default)]
+    pub proxy: Option<String>,
 }
 
 fn guess_content_type(path: &str) -> &'static str {
@@ -227,12 +229,26 @@ fn send_inner(req: RequestArgs) -> ResponseResult {
         .disable_verification(!verify_tls)
         .build();
 
+    let proxy = match &req.proxy {
+        Some(p) if !p.trim().is_empty() => match ureq::Proxy::new(p.trim()) {
+            Ok(pr) => Some(pr),
+            Err(e) => {
+                return ResponseResult::fail(
+                    format!("代理地址无效: {e}"),
+                    started.elapsed().as_millis() as u64,
+                )
+            }
+        },
+        _ => None,
+    };
+
     let config = Agent::config_builder()
         .timeout_global(Some(Duration::from_millis(timeout_ms)))
         .http_status_as_error(false)
         .max_redirects(if follow { 10 } else { 0 })
         .user_agent(format!("Pulse/{}", env!("CARGO_PKG_VERSION")))
         .tls_config(tls)
+        .proxy(proxy)
         .build();
     let agent: Agent = config.into();
 
@@ -599,6 +615,7 @@ mod tests {
             timeout_ms: Some(5000),
             follow_redirects: None,
             verify_tls: None,
+            proxy: None,
         });
         let raw = handle.join().unwrap();
         let req_text = String::from_utf8_lossy(&raw).to_string();
@@ -633,6 +650,7 @@ mod tests {
             timeout_ms: Some(5000),
             follow_redirects: None,
             verify_tls: None,
+            proxy: None,
         });
         let raw = handle.join().unwrap();
         assert!(res.ok, "请求失败: {:?}", res.error);
@@ -655,6 +673,7 @@ mod tests {
             timeout_ms: Some(5000),
             follow_redirects: None,
             verify_tls: None,
+            proxy: None,
         });
         let raw = handle.join().unwrap();
         let txt = String::from_utf8_lossy(&raw).to_string();
@@ -676,6 +695,7 @@ mod tests {
             timeout_ms: None,
             follow_redirects: None,
             verify_tls: None,
+            proxy: None,
         });
         assert!(!r.ok && r.error.as_deref().unwrap_or("").contains("URL"));
 
@@ -689,6 +709,7 @@ mod tests {
             timeout_ms: Some(2000),
             follow_redirects: None,
             verify_tls: None,
+            proxy: None,
         });
         assert!(!r2.ok && r2.error.as_deref().unwrap_or("").contains("读取文件失败"));
     }

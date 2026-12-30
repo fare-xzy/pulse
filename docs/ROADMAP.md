@@ -66,10 +66,10 @@
 | 3 | 🟡 Auth 扩充：✅ API Key(header/query)、✅ OAuth2 客户端凭证（token 自动缓存）／ Digest·授权码 ⬜ | 真实接口鉴权不止 Bearer/Basic | M |
 | 4 | 🟡 变量体系：✅ 全局/集合/环境 作用域解析 + ✅ 动态变量($randomInt/$guid/$timestamp…) ／ 局部变量·集合级 auth 继承 ⬜ | 环境变量串起来才能多环境真用 | M |
 | 5 | ✅ Cookie Jar：响应 Set-Cookie 自动存 → 同域请求自动带（设置里可查看/清空） | 登录态接口必用 | S |
-| 6 | 请求设置完整：HTTP 版本、最大重定向、代理、客户端证书 mTLS | 内网/自签/https 接口场景 | S |
-| 7 | 响应增强：保存为 Example、复制为 cURL、响应查找、保存到文件、XML/HTML 预览 | 日常高频 | M |
+| 6 | 🟡 请求设置：✅ 超时/重定向/TLS 校验/代理 ／ HTTP 版本·mTLS ⬜ | 内网/自签/https 接口场景 | S |
+| 7 | 🟡 响应增强：✅ 复制为 cURL、查找(mark 高亮+计数)、保存到文件 ／ Example·XML/HTML 预览 ⬜ | 日常高频 | M |
 | 8 | 🟡 集合文件夹层级（可嵌套）✅ ／ 搜索·拖拽排序 ⬜ ／ 描述 | 集合一大就乱 | M |
-| 9 | 代码生成：cURL / Java / Python / Go / JS | 研发拿来直接贴代码 | S |
+| 9 | ✅ 代码生成：cURL / Java 11 / Python requests / Go / JS fetch（自动替换变量+鉴权头） | 研发拿来直接贴代码 | S |
 | 10 | 深/浅色主题 + 界面细节打磨 | 体验 | S |
 
 ### P2 — "接口测试"本体（核心差异）
@@ -120,3 +120,6 @@
 - ✅ P2-2 响应面板「测试」tab + 断言 badge + 脚本日志
 - ✅ P2-3 Runner（集合树拍平、迭代、间隔、CSV/JSON 数据驱动、遇失败停止、进度列表、汇总）
 - ✅ P2-4 导出 JSON / HTML / JUnit XML 报告
+- ✅ P1-6 部分: 代理（设置里填 http://host:port，ureq Proxy 生效）
+- ✅ P1-7 部分: 复制为 cURL / 响应查找（mark 高亮 + 处数）/ 保存响应到文件
+- ✅ P1-9 完整: 请求栏「代码」按钮 → cURL / JS / Python / Java 11 / Go 片段，一键复制
