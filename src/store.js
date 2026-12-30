@@ -14,9 +14,13 @@ export function newRequest(partial = {}) {
     url: '',
     params: [],
     headers: [],
-    bodyMode: 'none', // none | json | text | form
+    bodyMode: 'none', // none | json | text | form | multipart | binary | graphql
     bodyText: '',
     bodyForm: [],
+    bodyMultipart: [],
+    bodyFile: '',
+    graphqlQuery: '',
+    graphqlVariables: '',
     auth: { type: 'none', token: '', username: '', password: '' },
     preRequestScript: '',
     testScript: '',

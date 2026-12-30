@@ -87,7 +87,7 @@
 | 2 | ✅ 本地 Mock Server | 按「示例响应」起本地 HTTP 服务，路径模板 {id} 匹配，命中统计 | M |
 | 3 | 🟡 定时 Monitor：✅ 应用内定时跑集合（间隔分钟、启停、立即运行、最近结果）/ 通知·Webhook ⬜ | | M |
 | 4 | 🟡 更多导入：✅ OpenAPI 3 / Swagger、✅ HAR、✅ cURL、✅ .env ／ Insomnia ⬜ | | M |
-| 5 | 简化版 Flows（请求链 + 提取变量）+ GraphQL | | M/L |
+| 5 | 🟡 简化版 Flows（脚本存变量已可做请求链）✅ ／ GraphQL ✅（bodyMode graphql：Query + Variables，自动包 JSON POST，Postman 往返） ／ 可视化编排 ⬜ | | M/L |
 | 6 | 多协议：WebSocket / gRPC | | L |
 
 ### P4 — 智能 / 可选
@@ -135,3 +135,6 @@
 - ✅ P3-4 部分: .env 导入（KEY=VALUE / export / 引号 / 注释 → 建环境）
 - ✅ P1-4 完整: 集合级默认认证（集合 ⚙ → 默认认证 none/bearer/basic/apikey）+ 请求 auth 下拉新增「继承集合」（run.js resolveAuth，未保存/集合无 auth 时等同无）
 - ✅ P3-1 CLI`cli/pulse-run.mjs`：Node 里 stub `window.__TAURI__.core.invoke` 桥到 fetch，直接复用 `src/run.js`（含 pm.* 脚本断言、集合级 auth 继承、Cookie、环境变量）+ `src/runner.js` 报告；端到端测试 `tests/cli.test.mjs`（本地 http server，12 条断言）
+- ✅ GraphQL 请求体（Query / Variables 两个框，非法 JSON 报错；Postman graphql 模式往返；buildRequest 抛错时 runOne 返回 aborted 而不是崩）
+- ✅ 请求头「批量编辑（文本）」：每行 `Key: Value`，`#` 注释，切回表格
+- ✅ Cookie Jar 管理：设置里列出每条 cookie（名/值/域）+ 单条删除

@@ -145,7 +145,28 @@ console.error = (...a) => { errors.push(a.join(' ')); origErr(...a); };
   // Body 6 种模式 / Auth 5 种选项
   const subBtns = [...d.querySelectorAll('.sub-tabs .sub-tab')];
   subBtns.find((b) => b.textContent.startsWith('Body')).click();
-  check('Body 有 6 种模式', d.querySelectorAll('.body-modes .chip').length === 6);
+  check('Body 有 7 种模式(含 GraphQL)', d.querySelectorAll('.body-modes .chip').length === 7);
+  // GraphQL 模式渲染两个文本框
+  [...d.querySelectorAll('.body-modes .chip')].find((c) => c.textContent === 'GraphQL').click();
+  await new Promise((r) => setTimeout(r, 20));
+  check('GraphQL 模式 2 个文本框', d.querySelectorAll('#req-pane textarea').length === 2);
+
+  // Headers 批量编辑
+  [...d.querySelectorAll('.sub-tabs .sub-tab')].find((b) => b.textContent.startsWith('Headers')).click();
+  await new Promise((r) => setTimeout(r, 20));
+  const bulkBtn = [...d.querySelectorAll('#req-pane .btn')].find((b) => b.textContent.includes('批量编辑'));
+  check('Headers 有批量编辑按钮', !!bulkBtn);
+  bulkBtn.click();
+  await new Promise((r) => setTimeout(r, 20));
+  const bulkTa = d.querySelector('#req-pane textarea');
+  bulkTa.value = '# 注释\nX-Bulk: 1\nY-Bulk: two:three';
+  bulkTa.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 20));
+  check('批量编辑后 Headers 计数 2', [...d.querySelectorAll('.sub-tabs .sub-tab')].some((b) => b.textContent.includes('Headers (2)')));
+  [...d.querySelectorAll('#req-pane .btn')].find((b) => b.textContent.includes('切回表格')).click();
+  await new Promise((r) => setTimeout(r, 20));
+  check('切回表格显示 2 行', d.querySelectorAll('#req-pane .kv-row').length === 2);
+  [...d.querySelectorAll('.sub-tabs .sub-tab')].find((b) => b.textContent.startsWith('Body')).click();
   [...d.querySelectorAll('.sub-tabs .sub-tab')].find((b) => b.textContent.startsWith('Auth')).click();
   check('Auth 下拉 6 个选项(含继承集合)', d.querySelectorAll('select.auth-type option').length === 6);
 

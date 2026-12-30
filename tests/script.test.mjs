@@ -111,6 +111,22 @@ const out2 = await runOne({ draft: mkDraft({ type: 'none' }), collectionId: 'cAu
 ok('auth none → 不带 Authorization', out2.built && !out2.built.headers.some(([k]) => /authorization/i.test(k)));
 const out3 = await runOne({ draft: mkDraft({ type: 'inherit' }), collectionId: null, localVars: {} });
 ok('无集合时 inherit = none', out3.built && !out3.built.headers.some(([k]) => /authorization/i.test(k)));
+// ---- 7. GraphQL 组装 + Postman graphql 往返 ----
+const { buildRequest } = await import('file:///Volumes/EiHei/work/idea/rust/Pulse/src/run.js');
+const gq = await buildRequest({ method: 'POST', url: 'https://x.test/graphql', headers: [], bodyMode: 'graphql', graphqlQuery: 'query { me { id } }', graphqlVariables: '{"a":1}' }, {});
+const gqBody = JSON.parse(gq.body);
+ok('GraphQL body 含 query + variables', gqBody.query === 'query { me { id } }' && gqBody.variables.a === 1);
+ok('GraphQL 自动带 JSON Content-Type', gq.headers.some(([k, v]) => /content-type/i.test(k) && /json/i.test(v)));
+let gqErr = null;
+try { await buildRequest({ method: 'POST', url: 'https://x.test/graphql', headers: [], bodyMode: 'graphql', graphqlQuery: 'q', graphqlVariables: '{bad' }, {}); } catch (e) { gqErr = e; }
+ok('GraphQL Variables 非法 JSON 报错', gqErr && /GraphQL Variables/.test(gqErr.message));
+const { fromPostman: fp, toPostman: tp } = await import('file:///Volumes/EiHei/work/idea/rust/Pulse/src/postman.js');
+const parsedGql = fp({ info: { name: 'g' }, item: [{ name: 'gql', request: { method: 'POST', url: 'https://x/graphql', body: { mode: 'graphql', graphql: { query: 'query { a }', variables: '{"id":1}' } } } }] });
+ok('Postman graphql → bodyMode graphql', parsedGql.items[0].bodyMode === 'graphql' && parsedGql.items[0].graphqlQuery === 'query { a }' && parsedGql.items[0].graphqlVariables === '{"id":1}');
+const expGql = tp({ id: 'c', name: 'g', items: parsedGql.items });
+ok('导出回 Postman graphql', expGql.item[0].request.body.mode === 'graphql' && expGql.item[0].request.body.graphql.query === 'query { a }');
+
+db.collections.push({ id: 'cAuth2', name: 'noauth', items: [], auth: { type: 'none' } });
 db.collections.push({ id: 'cAuth2', name: 'noauth', items: [], auth: { type: 'none' } });
 const out4 = await runOne({ draft: mkDraft({ type: 'inherit' }), collectionId: 'cAuth2', localVars: {} });
 ok('集合 auth=none 时 inherit 不带 Authorization', out4.built && !out4.built.headers.some(([k]) => /authorization/i.test(k)));

@@ -117,6 +117,16 @@ export async function buildRequest(draft, vars) {
     if (parts.length) multipart = parts;
   } else if (d.bodyMode === 'binary') {
     bodyFile = d.bodyFile || '';
+  } else if (d.bodyMode === 'graphql') {
+    let varsObj = null;
+    const vt = interpolate(d.graphqlVariables || '', vars).trim();
+    if (vt) {
+      try { varsObj = JSON.parse(vt); } catch (e) { throw new Error('GraphQL Variables 不是合法 JSON: ' + e.message); }
+    }
+    const payload = { query: interpolate(d.graphqlQuery || '', vars) };
+    if (varsObj) payload.variables = varsObj;
+    body = JSON.stringify(payload);
+    if (!hasCT) { headers.push(['Content-Type', 'application/json']); seenLower.add('content-type'); }
   }
 
   return { method: (d.method || 'GET').toUpperCase(), url, headers, body, multipart, bodyFile };
@@ -189,7 +199,12 @@ export async function runOne({ draft, collectionId = null, requestId = null, loc
   const { pre, test } = scriptsFor({ collectionId, requestId, draft });
   const varsNow = () => ({ ...activeVars(collectionId), ...(localVars || {}) });
 
-  let built = await buildRequest(resolveAuth(draft, collectionId), varsNow());
+  let built;
+  try {
+    built = await buildRequest(resolveAuth(draft, collectionId), varsNow());
+  } catch (e) {
+    return { aborted: true, error: (e && e.message) || String(e), response: null, testResults: [], logs: [], scriptErrors: [] };
+  }
   if (!built.url) {
     return { aborted: true, error: 'URL 为空', response: null, testResults: [], logs: [], scriptErrors: [] };
   }
@@ -217,7 +232,11 @@ export async function runOne({ draft, collectionId = null, requestId = null, loc
       };
     }
     // 变量可能被前置脚本改了 → 重新组装，再把 pm.request.headers 的改动叠上去
-    built = await buildRequest(resolveAuth(draft, collectionId), varsNow());
+    try {
+      built = await buildRequest(resolveAuth(draft, collectionId), varsNow());
+    } catch (e) {
+      return { aborted: true, error: (e && e.message) || String(e), response: null, testResults: [], logs, scriptErrors };
+    }
     applyHdrOps(built, rt.hdrOps);
   }
 

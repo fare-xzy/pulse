@@ -65,6 +65,10 @@ function recipeOf(draft) {
     bodyMode: draft.bodyMode,
     bodyText: draft.bodyText,
     bodyForm: draft.bodyForm,
+    bodyMultipart: draft.bodyMultipart || [],
+    bodyFile: draft.bodyFile || '',
+    graphqlQuery: draft.graphqlQuery || '',
+    graphqlVariables: draft.graphqlVariables || '',
     auth: draft.auth,
     preRequestScript: draft.preRequestScript || '',
     testScript: draft.testScript || '',
@@ -851,14 +855,46 @@ function renderReqPaneContent(tab) {
         } }, k + (v ? ' ✓' : ''));
       }),
     );
-    wrap.append(quick, kvTable(d.headers, {
-      placeholderKey: 'Header 名称',
-      placeholderValue: 'Header 值',
-      onChange: () => {
-        const bar = els.workspace.querySelector('.sub-tabs');
-        if (bar) bar.replaceWith(renderSubTabs(tab));
-      },
-    }));
+    wrap.append(quick);
+
+    const syncTabCounts = () => {
+      const bar = els.workspace.querySelector('.sub-tabs');
+      if (bar) bar.replaceWith(renderSubTabs(tab));
+    };
+
+    if (tab.bulkHeaders) {
+      const ta = h('textarea', { class: 'body-textarea', spellcheck: 'false', placeholder: '每行一个：Key: Value（# 开头是注释）' });
+      ta.value = (d.headers || []).filter((x) => x.enabled !== false && x.key).map((x) => `${x.key}: ${x.value ?? ''}`).join('\n');
+      ta.addEventListener('input', () => {
+        const rows = [];
+        for (const line of ta.value.split(/\r?\n/)) {
+          const t = line.trim();
+          if (!t || t.startsWith('#')) continue;
+          const i = t.indexOf(':');
+          if (i <= 0) { rows.push({ key: t, value: '', enabled: true }); continue; }
+          rows.push({ key: t.slice(0, i).trim(), value: t.slice(i + 1).trim(), enabled: true });
+        }
+        d.headers = rows;
+        syncTabCounts();
+      });
+      wrap.append(
+        h('div', { class: 'field-row' },
+          h('button', { class: 'btn btn-ghost', onclick: () => { tab.bulkHeaders = false; refreshSubtabs(tab); } }, '切回表格'),
+        ),
+        ta,
+      );
+    } else {
+      wrap.append(
+        kvTable(d.headers, {
+          placeholderKey: 'Header 名称',
+          placeholderValue: 'Header 值',
+          onChange: syncTabCounts,
+        }),
+        h('div', { class: 'field-row' },
+          h('button', { class: 'btn btn-ghost', onclick: () => { tab.bulkHeaders = true; refreshSubtabs(tab); } }, '批量编辑（文本）'),
+        ),
+      );
+    }
     return wrap;
   }
   if (tab.subTab === 'body') return renderBodyPane(tab);
@@ -920,7 +956,7 @@ function kvRow(row, idx, list, redraw, opts) {
 
 function renderBodyPane(tab) {
   const d = tab.draft;
-  const modes = [['none', '无'], ['json', 'JSON'], ['text', '纯文本'], ['form', '表单 urlencoded'], ['multipart', 'multipart 表单'], ['binary', '二进制文件']];
+  const modes = [['none', '无'], ['json', 'JSON'], ['graphql', 'GraphQL'], ['text', '纯文本'], ['form', '表单 urlencoded'], ['multipart', 'multipart 表单'], ['binary', '二进制文件']];
   const modeBar = h('div', { class: 'body-modes' },
     modes.map(([id, label]) =>
       h('button', {
@@ -955,6 +991,26 @@ function renderBodyPane(tab) {
       );
     }
     wrap.append(tools, ta);
+  } else if (d.bodyMode === 'graphql') {
+    const qTa = h('textarea', {
+      class: 'body-textarea', spellcheck: 'false',
+      placeholder: 'query Users($page: Int) {\n  users(page: $page) { id name }\n}',
+      oninput: (e) => { d.graphqlQuery = e.target.value; },
+    });
+    qTa.value = d.graphqlQuery || '';
+    const vTa = h('textarea', {
+      class: 'body-textarea gql-vars', spellcheck: 'false',
+      placeholder: '{ "page": 1 }',
+      oninput: (e) => { d.graphqlVariables = e.target.value; },
+    });
+    vTa.value = d.graphqlVariables || '';
+    wrap.append(
+      h('div', { class: 'hint' }, 'GraphQL：发送时拼成 {"query": ..., "variables": ...} 的 JSON POST，自动带 Content-Type: application/json'),
+      h('div', { class: 'script-label' }, 'Query'),
+      qTa,
+      h('div', { class: 'script-label' }, 'Variables（JSON，可空）'),
+      vTa,
+    );
   } else if (d.bodyMode === 'form') {
     wrap.append(h('div', { class: 'hint' }, '发送时拼成 a=1&b=2，并自动设置 Content-Type: application/x-www-form-urlencoded'));
     wrap.append(kvTable(d.bodyForm, { placeholderKey: '字段名', placeholderValue: '字段值' }));
@@ -2092,13 +2148,23 @@ function openSettingsModal() {
   proxyIn.addEventListener('input', () => { s.proxy = proxyIn.value; scheduleSave(); });
 
   const cookieLabel = h('div', { class: 'hint' });
-  const refreshCookieLabel = () => {
-    const n = (db.cookies || []).length;
-    cookieLabel.textContent = n
-      ? `已存 ${n} 个 Cookie：响应里的 Set-Cookie 自动保存，之后同域请求自动带上 Cookie 头`
+  const cookieList = h('div', { class: 'cookie-list' });
+  const renderCookies = () => {
+    const list = db.cookies || [];
+    cookieLabel.textContent = list.length
+      ? `共 ${list.length} 个 Cookie（响应里的 Set-Cookie 自动保存，同域请求自动带上）`
       : '还没有 Cookie（响应里的 Set-Cookie 会自动保存）';
+    cookieList.innerHTML = '';
+    for (const c of list) {
+      cookieList.append(h('div', { class: 'cookie-row' },
+        h('span', { class: 'cookie-name' }, c.name),
+        h('span', { class: 'cookie-val', title: c.value }, c.value),
+        h('span', { class: 'cookie-domain' }, c.domain + (c.path || '/')),
+        h('button', { class: 'icon-btn', title: '删除这条 Cookie', onclick: () => { db.cookies = db.cookies.filter((x) => x !== c); scheduleSave(); renderCookies(); } }, '✕'),
+      ));
+    }
   };
-  refreshCookieLabel();
+  renderCookies();
 
   const content = h('div', { class: 'form-col' },
     h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '超时 (毫秒)'), timeoutIn),
@@ -2107,9 +2173,10 @@ function openSettingsModal() {
     h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '代理'), proxyIn),
     h('div', { class: 'field-row' },
       h('span', { class: 'field-label' }, 'Cookie'),
-      h('button', { class: 'btn', onclick: () => { db.cookies = []; scheduleSave(); refreshCookieLabel(); toast('已清空 Cookie'); } }, '清空 Cookie'),
+      h('button', { class: 'btn', onclick: () => { db.cookies = []; scheduleSave(); renderCookies(); toast('已清空 Cookie'); } }, '清空 Cookie'),
     ),
     cookieLabel,
+    cookieList,
     h('div', { class: 'form-label' }, '数据文件'),
     pathBox,
     h('div', { class: 'hint' }, '集合、环境、历史、Cookie 全部存在这一个 JSON 文件里，可直接复制备份。'),

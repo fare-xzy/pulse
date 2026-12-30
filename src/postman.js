@@ -133,6 +133,8 @@ function convertRequest(item, ctx, warnings) {
   let bodyMode = 'none';
   let bodyText = '';
   let bodyForm = [];
+  let graphqlQuery = '';
+  let graphqlVariables = '';
   const b = r.body;
   if (b && b.mode) {
     if (b.mode === 'raw') {
@@ -158,14 +160,9 @@ function convertRequest(item, ctx, warnings) {
       }
       bodyMode = bodyForm.length ? 'form' : 'none';
     } else if (b.mode === 'graphql') {
-      const q = (b.graphql && b.graphql.query) || '';
-      const v = (b.graphql && b.graphql.variables) || '';
-      let varsObj = null;
-      if (v) {
-        try { varsObj = JSON.parse(v); } catch { varsObj = v; }
-      }
-      bodyText = JSON.stringify(varsObj ? { query: q, variables: varsObj } : { query: q }, null, 2);
-      bodyMode = 'json';
+      graphqlQuery = (b.graphql && b.graphql.query) || '';
+      graphqlVariables = (b.graphql && b.graphql.variables) || '';
+      bodyMode = 'graphql';
     } else if (b.mode === 'file') {
       warnings.files += 1;
     }
@@ -182,6 +179,8 @@ function convertRequest(item, ctx, warnings) {
     bodyMode,
     bodyText,
     bodyForm,
+    graphqlQuery,
+    graphqlVariables,
     auth,
     description: descText(item.description),
   };
@@ -228,7 +227,9 @@ function itemToPostman(it) {
       .map((hh) => ({ key: hh.key, value: hh.value ?? '', type: 'text' })),
     url: u,
   };
-  if (it.bodyMode === 'json') {
+  if (it.bodyMode === 'graphql') {
+    request.body = { mode: 'graphql', graphql: { query: it.graphqlQuery || '', variables: it.graphqlVariables || '' } };
+  } else if (it.bodyMode === 'json') {
     request.body = { mode: 'raw', raw: it.bodyText || '', options: { raw: { language: 'json' } } };
   } else if (it.bodyMode === 'text') {
     request.body = { mode: 'raw', raw: it.bodyText || '', options: { raw: { language: 'text' } } };
