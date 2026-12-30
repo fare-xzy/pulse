@@ -23,10 +23,12 @@ export function newRequest(partial = {}) {
 }
 
 export const db = {
-  collections: [], // [{id, name, requests: [request]}]
+  collections: [], // [{id, name, items: [...], variables?: [...]}]
   environments: [], // [{id, name, vars: [{key, value, enabled}]}]
+  globals: [], // 全局变量 [{key, value, enabled}]
   activeEnvId: null,
   history: [], // [{id, ts, method, url, status, ok, durationMs, request}]
+  cookies: [], // [{name, value, domain, path, expires}]
   settings: { timeoutMs: 60000, followRedirects: true, verifyTls: true },
 };
 
@@ -129,20 +131,109 @@ export function scheduleSave() {
 
 // ---------- 环境变量 ----------
 
-export function activeVars() {
-  const env = db.environments.find((e) => e.id === db.activeEnvId);
-  const out = {};
-  if (env) {
-    for (const v of env.vars || []) {
-      if (v.enabled !== false && v.key) out[v.key] = v.value ?? '';
-    }
+function collectVars(list, out) {
+  for (const v of list || []) {
+    if (v && v.enabled !== false && v.key) out[v.key] = v.value ?? '';
   }
+}
+
+/** 变量合并：全局 < 集合 < 环境（后者覆盖前者），跟 Postman 作用域一致 */
+export function activeVars(collectionId) {
+  const out = {};
+  collectVars(db.globals, out);
+  if (collectionId) {
+    const col = (db.collections || []).find((c) => c.id === collectionId);
+    if (col) collectVars(col.variables, out);
+  }
+  const env = (db.environments || []).find((e) => e.id === db.activeEnvId);
+  if (env) collectVars(env.vars, out);
   return out;
 }
 
+function uuidv4() {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+/** Postman 风格动态变量：$randomInt / $guid / $timestamp / $isoTimestamp / $randomEmail ... */
+function dynamicVar(name) {
+  switch (name) {
+    case '$randomInt': return String(Math.floor(Math.random() * 1000));
+    case '$guid':
+    case '$randomUUID': return uuidv4();
+    case '$timestamp': return String(Math.floor(Date.now() / 1000));
+    case '$isoTimestamp': return new Date().toISOString();
+    case '$randomEmail': return `user${Math.floor(Math.random() * 100000)}@example.com`;
+    case '$randomBoolean': return Math.random() < 0.5 ? 'true' : 'false';
+    default: return null;
+  }
+}
+
 export function interpolate(str, vars) {
-  if (!str) return str ?? '';
-  return String(str).replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (m, name) => (name in vars ? vars[name] : m));
+  if (str == null) return '';
+  return String(str).replace(/\{\{\s*([^{}]+?)\s*\}\}/g, (m, name) => {
+    if (vars && Object.prototype.hasOwnProperty.call(vars, name)) return vars[name];
+    const d = dynamicVar(name);
+    return d != null ? d : m;
+  });
+}
+
+// ---------- Cookie Jar ----------
+
+/** 解析响应里的 Set-Cookie，存进本地 cookie 罐 */
+export function storeCookiesFromResponse(url, headers) {
+  let host = '';
+  try { host = new URL(url).hostname; } catch { return; }
+  if (!host) return;
+  for (const [k, v] of headers || []) {
+    if (String(k).toLowerCase() !== 'set-cookie') continue;
+    const parts = String(v).split(';').map((s) => s.trim());
+    const nv = parts.shift() || '';
+    const eq = nv.indexOf('=');
+    if (eq <= 0) continue;
+    const name = nv.slice(0, eq).trim();
+    const value = nv.slice(eq + 1).trim();
+    let domain = host;
+    let path = '/';
+    let expires = null;
+    let httpOnly = false;
+    let secure = false;
+    for (const at of parts) {
+      const i = at.indexOf('=');
+      const key = (i < 0 ? at : at.slice(0, i)).toLowerCase();
+      const val = i < 0 ? '' : at.slice(i + 1);
+      if (key === 'domain') domain = val.replace(/^\./, '').toLowerCase();
+      else if (key === 'path') path = val || '/';
+      else if (key === 'max-age') { const n = Number(val); if (!Number.isNaN(n)) expires = Date.now() + n * 1000; }
+      else if (key === 'expires') { const t = Date.parse(val); if (!Number.isNaN(t)) expires = t; }
+      else if (key === 'httponly') httpOnly = true;
+      else if (key === 'secure') secure = true;
+    }
+    db.cookies = (db.cookies || []).filter((c) => !(c.domain === domain && c.path === path && c.name === name));
+    if (expires && expires < Date.now()) continue; // 过期即删除
+    db.cookies.push({ name, value, domain, path, expires, httpOnly, secure });
+  }
+  if (db.cookies.length > 500) db.cookies = db.cookies.slice(-500);
+}
+
+/** 当前 URL 能带上的 Cookie 头 */
+export function cookieHeaderFor(url) {
+  let u;
+  try { u = new URL(url); } catch { return ''; }
+  const host = u.hostname.toLowerCase();
+  const path = u.pathname || '/';
+  const now = Date.now();
+  const hit = (db.cookies || []).filter((c) => {
+    const hostOk = host === c.domain || host.endsWith('.' + c.domain);
+    const pathOk = path.startsWith(c.path || '/');
+    const expOk = !c.expires || c.expires > now;
+    return hostOk && pathOk && expOk;
+  });
+  return hit.map((c) => `${c.name}=${c.value}`).join('; ');
 }
 
 // ---------- URL <-> query params ----------

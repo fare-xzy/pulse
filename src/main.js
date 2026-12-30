@@ -13,6 +13,8 @@ import {
   urlParams,
   applyParams,
   clampHistory,
+  storeCookiesFromResponse,
+  cookieHeaderFor,
   findRequest,
   removeItemById,
   collectRequestIds,
@@ -334,7 +336,9 @@ function doImportPostman(text) {
   state.expanded.add(col.id);
   expandFolders(parsed.items);
   if (parsed.variables.length) {
-    db.environments.push({ id: uid(), name: uniqueName(name + ' 变量', db.environments), vars: parsed.variables });
+    const env = { id: uid(), name: uniqueName(name + ' 变量', db.environments), vars: parsed.variables };
+    db.environments.push(env);
+    if (!db.activeEnvId) db.activeEnvId = env.id;
     renderEnvSelect();
   }
   scheduleSave();
@@ -651,7 +655,7 @@ function kvRow(row, idx, list, redraw, opts) {
 
 function renderBodyPane(tab) {
   const d = tab.draft;
-  const modes = [['none', '无'], ['json', 'JSON'], ['text', '纯文本'], ['form', '表单 urlencoded']];
+  const modes = [['none', '无'], ['json', 'JSON'], ['text', '纯文本'], ['form', '表单 urlencoded'], ['multipart', 'multipart 表单'], ['binary', '二进制文件']];
   const modeBar = h('div', { class: 'body-modes' },
     modes.map(([id, label]) =>
       h('button', {
@@ -689,21 +693,91 @@ function renderBodyPane(tab) {
   } else if (d.bodyMode === 'form') {
     wrap.append(h('div', { class: 'hint' }, '发送时拼成 a=1&b=2，并自动设置 Content-Type: application/x-www-form-urlencoded'));
     wrap.append(kvTable(d.bodyForm, { placeholderKey: '字段名', placeholderValue: '字段值' }));
+  } else if (d.bodyMode === 'multipart') {
+    wrap.append(h('div', { class: 'hint' }, 'multipart/form-data：文本字段与文件字段混发，边界和 Content-Type 由后端生成'));
+    wrap.append(renderMultipartPane(tab));
+  } else if (d.bodyMode === 'binary') {
+    wrap.append(renderBinaryPane(tab));
   } else {
     wrap.append(h('div', { class: 'hint' }, '不发请求体'));
   }
   return wrap;
 }
 
+function renderMultipartPane(tab) {
+  const d = tab.draft;
+  if (!Array.isArray(d.bodyMultipart)) d.bodyMultipart = [];
+  const list = d.bodyMultipart;
+  const wrap = h('div', { class: 'mp' });
+  const redraw = () => {
+    wrap.innerHTML = '';
+    list.forEach((row, idx) => {
+      const keyIn = h('input', { class: 'mp-key', placeholder: '字段名', spellcheck: 'false' });
+      keyIn.value = row.key || '';
+      keyIn.addEventListener('input', () => { row.key = keyIn.value; });
+
+      const typeSel = h('select', { class: 'mp-type' }, h('option', { value: 'text' }, '文本'), h('option', { value: 'file' }, '文件'));
+      typeSel.value = row.type === 'file' ? 'file' : 'text';
+      typeSel.addEventListener('change', () => { row.type = typeSel.value; redraw(); });
+
+      let valEl;
+      if (row.type === 'file') {
+        const pathIn = h('input', { class: 'mp-val', placeholder: '点击选择文件…', readonly: true });
+        pathIn.value = row.filePath || '';
+        pathIn.addEventListener('click', async () => {
+          const p = await api.openAnyFile();
+          if (p) { row.filePath = p; redraw(); }
+        });
+        valEl = pathIn;
+      } else {
+        const valIn = h('input', { class: 'mp-val', placeholder: '值', spellcheck: 'false' });
+        valIn.value = row.value || '';
+        valIn.addEventListener('input', () => { row.value = valIn.value; });
+        valEl = valIn;
+      }
+
+      const cb = h('input', { type: 'checkbox', class: 'kv-enable', title: '启用/停用' });
+      cb.checked = row.enabled !== false;
+      cb.addEventListener('change', () => { row.enabled = cb.checked; });
+
+      wrap.append(h('div', { class: 'mp-row' + (row.enabled === false ? ' kv-off' : '') },
+        cb, keyIn, typeSel, valEl,
+        h('button', { class: 'icon-btn', title: '删除', onclick: () => { list.splice(idx, 1); redraw(); } }, '✕'),
+      ));
+    });
+    wrap.append(h('button', { class: 'btn btn-ghost kv-add', onclick: () => { list.push({ key: '', value: '', type: 'text', filePath: '', enabled: true }); redraw(); } }, '＋ 添加字段'));
+  };
+  redraw();
+  return wrap;
+}
+
+function renderBinaryPane(tab) {
+  const d = tab.draft;
+  const pathIn = h('input', { class: 'text-input', placeholder: '未选择文件', readonly: true });
+  pathIn.value = d.bodyFile || '';
+  return h('div', { class: 'body-pane' },
+    h('div', { class: 'hint' }, '把文件原始字节作为请求体发送（Content-Type 按后缀自动推断，也可在 Headers 里手动指定）'),
+    h('div', { class: 'field-row' },
+      pathIn,
+      h('button', { class: 'btn', onclick: async () => {
+        const p = await api.openAnyFile();
+        if (p) { d.bodyFile = p; refreshSubtabs(tab); }
+      } }, '选择文件…'),
+      h('button', { class: 'btn btn-ghost', onclick: () => { d.bodyFile = ''; refreshSubtabs(tab); } }, '清除'),
+    ),
+  );
+}
+
 function renderAuthPane(tab) {
-  const a = tab.draft.auth || { type: 'none', token: '', username: '', password: '' };
+  const a = tab.draft.auth || { type: 'none' };
   tab.draft.auth = a;
   const wrap = h('div', { class: 'auth-pane' });
   const sel = h('select', { class: 'auth-type' },
-    [['none', '无'], ['bearer', 'Bearer Token'], ['basic', 'Basic 认证']].map(([v, l]) => h('option', { value: v }, l)));
+    [['none', '无'], ['bearer', 'Bearer Token'], ['basic', 'Basic 认证'], ['apikey', 'API Key'], ['oauth2', 'OAuth2 客户端凭证']].map(([v, l]) => h('option', { value: v }, l)));
   sel.value = a.type || 'none';
   sel.addEventListener('change', () => { a.type = sel.value; refreshSubtabs(tab); });
   wrap.append(h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '认证方式'), sel));
+
   if (a.type === 'bearer') {
     const inp = h('input', { class: 'text-input', placeholder: 'Token（不需要手写 Bearer 前缀）', spellcheck: 'false', oninput: (e) => { a.token = e.target.value; } });
     inp.value = a.token || '';
@@ -719,10 +793,68 @@ function renderAuthPane(tab) {
       h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '密码'), p),
       h('div', { class: 'hint' }, '发送时自动加请求头：Authorization: Basic base64(user:pass)'),
     );
+  } else if (a.type === 'apikey') {
+    k_init(a);
+    const k = h('input', { class: 'text-input', placeholder: 'Key 名称（如 X-API-Key）', spellcheck: 'false', oninput: (e) => { a.apiKey.key = e.target.value; } });
+    k.value = a.apiKey.key || '';
+    const v = h('input', { class: 'text-input', placeholder: 'Key 值', spellcheck: 'false', oninput: (e) => { a.apiKey.value = e.target.value; } });
+    v.value = a.apiKey.value || '';
+    const where = h('select', { class: 'text-input' }, h('option', { value: 'header' }, 'Header'), h('option', { value: 'query' }, 'Query 参数'));
+    where.value = a.apiKey.placement || 'header';
+    where.addEventListener('change', () => { a.apiKey.placement = where.value; });
+    wrap.append(
+      h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, 'Key'), k),
+      h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, 'Value'), v),
+      h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '位置'), where),
+    );
+  } else if (a.type === 'oauth2') {
+    if (!a.oauth2) a.oauth2 = { tokenUrl: '', clientId: '', clientSecret: '', scope: '', accessToken: '', expiresAt: 0 };
+    const o = a.oauth2;
+    const mk = (label, key, ph, type) => {
+      const inp = h('input', { class: 'text-input', placeholder: ph, spellcheck: 'false', type: type || 'text', oninput: (e) => { o[key] = e.target.value; } });
+      inp.value = o[key] || '';
+      return h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, label), inp);
+    };
+    const stateText = o.accessToken
+      ? '已有 Token' + (o.expiresAt ? '，到期时间 ' + new Date(o.expiresAt).toLocaleString() : '')
+      : '尚无 Token；发送请求时会自动先取 Token';
+    wrap.append(
+      mk('Token URL', 'tokenUrl', 'https://auth.example.com/oauth/token'),
+      mk('Client ID', 'clientId', 'client_id'),
+      mk('Client Secret', 'clientSecret', 'client_secret', 'password'),
+      mk('Scope', 'scope', 'scope（可空）'),
+      h('div', { class: 'field-row' },
+        h('button', { class: 'btn', onclick: async () => {
+          const vs = activeVars(tab.collectionId);
+          const tok = await api.oauth2Token({
+            tokenUrl: interpolate(o.tokenUrl || '', vs),
+            clientId: interpolate(o.clientId || '', vs),
+            clientSecret: interpolate(o.clientSecret || '', vs),
+            scope: interpolate(o.scope || '', vs),
+            timeoutMs: Number(db.settings.timeoutMs) || 60000,
+            verifyTls: db.settings.verifyTls !== false,
+          });
+          if (tok.ok) {
+            o.accessToken = tok.accessToken;
+            o.expiresAt = tok.expiresIn ? Date.now() + tok.expiresIn * 1000 : 0;
+            toast('已取到 Token');
+            refreshSubtabs(tab);
+          } else {
+            toast('取 Token 失败: ' + (tok.error || ''), 'err');
+          }
+        } }, '立即获取 Token'),
+        h('button', { class: 'btn btn-ghost', onclick: () => { o.accessToken = ''; o.expiresAt = 0; refreshSubtabs(tab); toast('已清空 Token'); } }, '清空 Token'),
+      ),
+      h('div', { class: 'hint' }, stateText),
+    );
   } else {
     wrap.append(h('div', { class: 'hint' }, '不添加认证头'));
   }
   return wrap;
+}
+
+function k_init(a) {
+  if (!a.apiKey) a.apiKey = { key: '', value: '', placement: 'header' };
 }
 
 // ---------------------------------------------------------------- 发送
@@ -731,7 +863,7 @@ async function sendActive() {
   const tab = activeTab();
   if (!tab || tab.sending) return;
   const d = tab.draft;
-  const vars = activeVars();
+  const vars = activeVars(tab.collectionId);
 
   let url = interpolate((d.url || '').trim(), vars);
   if (!url) { toast('请先填写 URL', 'err'); return; }
@@ -745,16 +877,63 @@ async function sendActive() {
     headers.push([k, interpolate(row.value ?? '', vars)]);
     seenLower.add(k.toLowerCase());
   }
-  if (d.auth?.type === 'bearer' && d.auth.token && !seenLower.has('authorization')) {
-    headers.push(['Authorization', 'Bearer ' + interpolate(d.auth.token, vars)]);
+
+  // ---- Auth ----
+  const auth = d.auth || {};
+  if (auth.type === 'bearer' && auth.token && !seenLower.has('authorization')) {
+    headers.push(['Authorization', 'Bearer ' + interpolate(auth.token, vars)]);
     seenLower.add('authorization');
-  }
-  if (d.auth?.type === 'basic' && !seenLower.has('authorization')) {
-    headers.push(['Authorization', 'Basic ' + btoaUtf8(`${interpolate(d.auth.username || '', vars)}:${interpolate(d.auth.password || '', vars)}`)]);
+  } else if (auth.type === 'basic' && !seenLower.has('authorization')) {
+    headers.push(['Authorization', 'Basic ' + btoaUtf8(`${interpolate(auth.username || '', vars)}:${interpolate(auth.password || '', vars)}`)]);
     seenLower.add('authorization');
+  } else if (auth.type === 'apikey' && auth.apiKey && auth.apiKey.key) {
+    const k = interpolate(auth.apiKey.key, vars);
+    const v = interpolate(auth.apiKey.value || '', vars);
+    if (auth.apiKey.placement === 'query') {
+      url += (url.includes('?') ? '&' : '?') + `${encodeURIComponent(k)}=${encodeURIComponent(v)}`;
+    } else if (!seenLower.has(k.toLowerCase())) {
+      headers.push([k, v]);
+      seenLower.add(k.toLowerCase());
+    }
+  } else if (auth.type === 'oauth2' && auth.oauth2) {
+    const o = auth.oauth2;
+    if (!o.accessToken || (o.expiresAt && o.expiresAt < Date.now() + 5000)) {
+      try {
+        const tok = await api.oauth2Token({
+          tokenUrl: interpolate(o.tokenUrl || '', vars),
+          clientId: interpolate(o.clientId || '', vars),
+          clientSecret: interpolate(o.clientSecret || '', vars),
+          scope: interpolate(o.scope || '', vars),
+          timeoutMs: Number(db.settings.timeoutMs) || 60000,
+          verifyTls: db.settings.verifyTls !== false,
+        });
+        if (tok.ok && tok.accessToken) {
+          o.accessToken = tok.accessToken;
+          o.expiresAt = tok.expiresIn ? Date.now() + tok.expiresIn * 1000 : 0;
+        } else {
+          toast('OAuth2 取 Token 失败: ' + (tok.error || ''), 'err');
+        }
+      } catch (e) {
+        toast('OAuth2 取 Token 失败: ' + (e && e.message ? e.message : e), 'err');
+      }
+    }
+    if (o.accessToken && !seenLower.has('authorization')) {
+      headers.push(['Authorization', 'Bearer ' + o.accessToken]);
+      seenLower.add('authorization');
+    }
   }
 
+  // ---- Cookie Jar：带上该域名可用的 Cookie ----
+  const cookieStr = cookieHeaderFor(url);
+  if (cookieStr && !seenLower.has('cookie')) {
+    headers.push(['Cookie', cookieStr]);
+    seenLower.add('cookie');
+  }
+
+  // ---- Body ----
   let body = null;
+  let multipart = null;
+  let bodyFile = null;
   const hasCT = seenLower.has('content-type');
   if (d.bodyMode === 'json') {
     const text = interpolate(d.bodyText || '', vars);
@@ -771,6 +950,18 @@ async function sendActive() {
       body = pairs.map((p) => `${encodeURIComponent(interpolate(p.key || '', vars))}=${encodeURIComponent(interpolate(p.value ?? '', vars))}`).join('&');
       if (!hasCT) { headers.push(['Content-Type', 'application/x-www-form-urlencoded']); seenLower.add('content-type'); }
     }
+  } else if (d.bodyMode === 'multipart') {
+    const parts = (d.bodyMultipart || [])
+      .filter((p) => p.enabled !== false && p.key)
+      .map((p) => ({
+        key: interpolate(p.key, vars),
+        type: p.type === 'file' ? 'file' : 'text',
+        value: p.type === 'file' ? '' : interpolate(p.value || '', vars),
+        filePath: p.type === 'file' ? (p.filePath || '') : '',
+      }));
+    if (parts.length) multipart = parts;
+  } else if (d.bodyMode === 'binary') {
+    bodyFile = d.bodyFile || '';
   }
 
   tab.sending = true;
@@ -786,6 +977,8 @@ async function sendActive() {
       url,
       headers,
       body,
+      multipart,
+      bodyFile,
       timeoutMs: Number(db.settings.timeoutMs) || 60000,
       followRedirects: db.settings.followRedirects !== false,
       verifyTls: db.settings.verifyTls !== false,
@@ -798,6 +991,8 @@ async function sendActive() {
   tab.response = resp;
   tab.respTab = 'body';
   tab.pretty = true;
+
+  if (resp.ok && resp.headers && resp.headers.length) storeCookiesFromResponse(url, resp.headers);
 
   db.history.unshift({
     id: uid(),
@@ -1017,22 +1212,27 @@ function openSaveModal(tab) {
 
 // ---------------------------------------------------------------- 环境变量
 
+const GLOBAL_ID = '__global__';
+
 function openEnvModal() {
-  let editId = db.activeEnvId || (db.environments[0] && db.environments[0].id) || null;
+  let editId = db.activeEnvId || (db.environments[0] && db.environments[0].id) || GLOBAL_ID;
   const root = h('div', { class: 'env-modal' });
   const left = h('div', { class: 'env-list' });
   const right = h('div', { class: 'env-detail' });
 
-  const render = () => {
+  const listItems = () => [
+    { id: GLOBAL_ID, name: '全局变量', isGlobal: true },
+    ...db.environments.map((e) => ({ id: e.id, name: e.name, isGlobal: false })),
+    ...db.collections.map((c) => ({ id: c.id, name: '集合 · ' + c.name, isGlobal: false })),
+  ];
+
+  const renderLeft = () => {
     left.innerHTML = '';
-    for (const env of db.environments) {
+    for (const it of listItems()) {
       left.append(
-        h('div', {
-          class: 'env-item' + (env.id === editId ? ' active' : ''),
-          onclick: () => { editId = env.id; render(); },
-        },
-          h('span', {}, env.name),
-          env.id === db.activeEnvId ? h('span', { class: 'env-using' }, '使用中') : null,
+        h('div', { class: 'env-item' + (it.id === editId ? ' active' : ''), onclick: () => { editId = it.id; render(); } },
+          h('span', {}, it.name),
+          !it.isGlobal && it.id === db.activeEnvId ? h('span', { class: 'env-using' }, '使用中') : null,
         ),
       );
     }
@@ -1044,8 +1244,30 @@ function openEnvModal() {
       renderEnvSelect();
       render();
     } }, '＋ 新建环境'));
+  };
 
+  const render = () => {
+    renderLeft();
     right.innerHTML = '';
+
+    if (editId === GLOBAL_ID) {
+      right.append(
+        h('div', { class: 'hint' }, '全局变量对所有请求生效。同名优先级：环境 > 集合 > 全局。写 {{变量名}} 即会替换（还支持 {{$randomInt}}、{{$timestamp}}、{{$guid}} 等动态变量）。'),
+        kvTable(db.globals, { placeholderKey: '变量名', placeholderValue: '值', onChange: () => scheduleSave() }),
+      );
+      return;
+    }
+
+    const col = db.collections.find((c) => c.id === editId);
+    if (col) {
+      if (!Array.isArray(col.variables)) col.variables = [];
+      right.append(
+        h('div', { class: 'hint' }, `集合「${col.name}」的变量：只对该集合里的请求生效（优先级：环境 > 集合 > 全局）。`),
+        kvTable(col.variables, { placeholderKey: '变量名', placeholderValue: '值', onChange: () => scheduleSave() }),
+      );
+      return;
+    }
+
     const env = db.environments.find((e) => e.id === editId);
     if (!env) {
       right.append(h('div', { class: 'empty-hint' }, '点左侧「新建环境」来创建一组变量'));
@@ -1053,24 +1275,11 @@ function openEnvModal() {
     }
     const nameIn = h('input', { class: 'text-input', placeholder: '环境名称' });
     nameIn.value = env.name || '';
-    nameIn.addEventListener('input', () => { env.name = nameIn.value; scheduleSave(); renderEnvSelect(); renderLeftOnly(); });
-    const renderLeftOnly = () => {
-      left.innerHTML = '';
-      for (const e2 of db.environments) {
-        left.append(h('div', { class: 'env-item' + (e2.id === editId ? ' active' : ''), onclick: () => { editId = e2.id; render(); } },
-          h('span', {}, e2.name),
-          e2.id === db.activeEnvId ? h('span', { class: 'env-using' }, '使用中') : null,
-        ));
-      }
-      left.append(h('button', { class: 'btn btn-ghost', onclick: () => {
-        const e3 = { id: uid(), name: '新环境', vars: [] };
-        db.environments.push(e3); editId = e3.id; scheduleSave(); renderEnvSelect(); render();
-      } }, '＋ 新建环境'));
-    };
+    nameIn.addEventListener('input', () => { env.name = nameIn.value; scheduleSave(); renderEnvSelect(); renderLeft(); });
     const delBtn = h('button', { class: 'btn btn-danger', onclick: () => {
       db.environments = db.environments.filter((e2) => e2.id !== env.id);
       if (db.activeEnvId === env.id) db.activeEnvId = null;
-      editId = db.environments[0] ? db.environments[0].id : null;
+      editId = db.environments[0] ? db.environments[0].id : GLOBAL_ID;
       scheduleSave();
       renderEnvSelect();
       render();
@@ -1093,7 +1302,7 @@ function openEnvModal() {
 
   root.append(left, right);
   render();
-  openModal('环境变量', root, { width: 720 });
+  openModal('变量（全局 / 环境 / 集合）', root, { width: 720 });
 }
 
 // ---------------------------------------------------------------- 设置
@@ -1115,13 +1324,27 @@ function openSettingsModal() {
   const pathBox = h('input', { class: 'text-input', readonly: true });
   api.dataFilePath().then((p) => { pathBox.value = p; }).catch(() => {});
 
+  const cookieLabel = h('div', { class: 'hint' });
+  const refreshCookieLabel = () => {
+    const n = (db.cookies || []).length;
+    cookieLabel.textContent = n
+      ? `已存 ${n} 个 Cookie：响应里的 Set-Cookie 自动保存，之后同域请求自动带上 Cookie 头`
+      : '还没有 Cookie（响应里的 Set-Cookie 会自动保存）';
+  };
+  refreshCookieLabel();
+
   const content = h('div', { class: 'form-col' },
     h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '超时 (毫秒)'), timeoutIn),
     h('label', { class: 'check-row' }, followCb, '自动跟随重定向'),
     h('label', { class: 'check-row' }, verifyCb, '校验 HTTPS 证书（关闭可访问自签名 / 内网证书站点）'),
+    h('div', { class: 'field-row' },
+      h('span', { class: 'field-label' }, 'Cookie'),
+      h('button', { class: 'btn', onclick: () => { db.cookies = []; scheduleSave(); refreshCookieLabel(); toast('已清空 Cookie'); } }, '清空 Cookie'),
+    ),
+    cookieLabel,
     h('div', { class: 'form-label' }, '数据文件'),
     pathBox,
-    h('div', { class: 'hint' }, '集合、环境、历史全部存在这一个 JSON 文件里，可直接复制备份。'),
+    h('div', { class: 'hint' }, '集合、环境、历史、Cookie 全部存在这一个 JSON 文件里，可直接复制备份。'),
   );
   openModal('设置', content, { width: 560 });
 }

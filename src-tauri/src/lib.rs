@@ -11,6 +11,7 @@ pub fn run() {
             store::store_load,
             store::store_save,
             store::data_file_path,
+            http::oauth2_token,
             store::read_text_file,
             store::write_text_file,
         ])

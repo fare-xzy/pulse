@@ -62,10 +62,10 @@
 | # | 功能 | 为什么先做 | 量级 |
 |---|---|---|---|
 | 1 | ✅ **导入/导出 Postman Collection v2.1** | 迁移门槛归零，老大的 Postman 数据能直接搬进来 | M |
-| 2 | Body 补齐：multipart/（含文件上传）、binary、raw 任意类型 | 现在发不了文件上传接口 | M |
-| 3 | Auth 扩充：API Key(header/query)、Digest、OAuth2（客户端凭证/授权码 + token 缓存） | 真实接口鉴权不止 Bearer/Basic | M |
-| 4 | 变量体系完整：全局 / 集合 / 局部 + 5 级作用域解析 + 动态变量 + 集合级 auth/变量继承 | 环境变量串起来才能多环境真用 | M |
-| 5 | Cookie Jar：响应 Set-Cookie 自动存 → 后续请求自动带，可查看/编辑 | 登录态接口必用 | S |
+| 2 | ✅ Body 补齐：multipart（含文件上传）、binary、raw 任意类型 | 现在发不了文件上传接口 | M |
+| 3 | 🟡 Auth 扩充：✅ API Key(header/query)、✅ OAuth2 客户端凭证（token 自动缓存）／ Digest·授权码 ⬜ | 真实接口鉴权不止 Bearer/Basic | M |
+| 4 | 🟡 变量体系：✅ 全局/集合/环境 作用域解析 + ✅ 动态变量($randomInt/$guid/$timestamp…) ／ 局部变量·集合级 auth 继承 ⬜ | 环境变量串起来才能多环境真用 | M |
+| 5 | ✅ Cookie Jar：响应 Set-Cookie 自动存 → 同域请求自动带（设置里可查看/清空） | 登录态接口必用 | S |
 | 6 | 请求设置完整：HTTP 版本、最大重定向、代理、客户端证书 mTLS | 内网/自签/https 接口场景 | S |
 | 7 | 响应增强：保存为 Example、复制为 cURL、响应查找、保存到文件、XML/HTML 预览 | 日常高频 | M |
 | 8 | 🟡 集合文件夹层级（可嵌套）✅ ／ 搜索·拖拽排序 ⬜ ／ 描述 | 集合一大就乱 | M |
@@ -112,3 +112,7 @@
 
 - ✅ P1-1 导入/导出 Postman v2.1（文件或粘贴 JSON；文件夹、参数、Headers、Body raw/urlencoded/formdata 文本、Bearer/Basic/API Key、集合变量→环境；忽略的脚本/文件上传会在 toast 提示）
 - ✅ P1-8 部分：集合树支持文件夹嵌套（导入的 Postman 文件夹自动展开）+ 删除/折叠
+- ✅ P1-2 Body: multipart/form-data（文本+文件）、binary 文件体；后端 ureq 手写 multipart（含单测 4 条）
+- ✅ P1-3 部分: API Key（Header/Query 位置）、OAuth2 客户端凭证（后台命令取 token + expires 缓存，发送时自动续）
+- ✅ P1-4 部分: 变量作用域 环境>集合>全局；全局变量/集合变量编辑入口（变量弹窗）；动态变量 $randomInt/$guid/$randomUUID/$timestamp/$isoTimestamp/$randomEmail/$randomBoolean
+- ✅ P1-5 Cookie Jar

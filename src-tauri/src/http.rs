@@ -7,6 +7,18 @@ use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 use ureq::Agent;
 
+#[derive(Debug, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct MultipartPart {
+    pub key: String,
+    #[serde(default)]
+    pub value: Option<String>,
+    #[serde(default, rename = "type")]
+    pub part_type: Option<String>,
+    #[serde(default)]
+    pub file_path: Option<String>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RequestArgs {
@@ -17,11 +29,96 @@ pub struct RequestArgs {
     #[serde(default)]
     pub body: Option<String>,
     #[serde(default)]
+    pub multipart: Option<Vec<MultipartPart>>,
+    #[serde(default)]
+    pub body_file: Option<String>,
+    #[serde(default)]
     pub timeout_ms: Option<u64>,
     #[serde(default)]
     pub follow_redirects: Option<bool>,
     #[serde(default)]
     pub verify_tls: Option<bool>,
+}
+
+fn guess_content_type(path: &str) -> &'static str {
+    let ext = std::path::Path::new(path)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    match ext.as_str() {
+        "json" => "application/json",
+        "xml" => "application/xml",
+        "txt" => "text/plain",
+        "html" | "htm" => "text/html",
+        "csv" => "text/csv",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "pdf" => "application/pdf",
+        "zip" => "application/zip",
+        "form" => "application/octet-stream",
+        _ => "application/octet-stream",
+    }
+}
+
+fn escape_quotes(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+fn build_multipart(parts: &[MultipartPart], started: &Instant) -> Result<(Vec<u8>, String), String> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let boundary = format!("----PulseBoundary{:x}{:x}", std::process::id(), nanos);
+    let mut buf: Vec<u8> = Vec::new();
+    for p in parts {
+        if p.key.trim().is_empty() {
+            continue;
+        }
+        let is_file = p.part_type.as_deref() == Some("file") || p.file_path.is_some();
+        buf.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+        if is_file {
+            let path = p.file_path.clone().unwrap_or_default();
+            if path.is_empty() {
+                return Err(format!("multipart 文件字段「{}」没有选择文件", p.key));
+            }
+            let bytes = std::fs::read(&path)
+                .map_err(|e| format!("读取文件失败 {path}: {e}"))?;
+            let fname = std::path::Path::new(&path)
+                .file_name()
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_else(|| "file".to_string());
+            let ct = guess_content_type(&path);
+            buf.extend_from_slice(
+                format!(
+                    "Content-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\nContent-Type: {}\r\n\r\n",
+                    escape_quotes(&p.key),
+                    escape_quotes(&fname),
+                    ct
+                )
+                .as_bytes(),
+            );
+            buf.extend_from_slice(&bytes);
+            buf.extend_from_slice(b"\r\n");
+        } else {
+            buf.extend_from_slice(
+                format!(
+                    "Content-Disposition: form-data; name=\"{}\"\r\n\r\n",
+                    escape_quotes(&p.key)
+                )
+                .as_bytes(),
+            );
+            buf.extend_from_slice(p.value.clone().unwrap_or_default().as_bytes());
+            buf.extend_from_slice(b"\r\n");
+        }
+    }
+    buf.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    let _ = started;
+    Ok((buf, boundary))
 }
 
 #[derive(Debug, Serialize)]
@@ -143,6 +240,42 @@ fn send_inner(req: RequestArgs) -> ResponseResult {
         .method(method_str.as_str())
         .uri(&url);
 
+    // ---- 组装 body：multipart / 二进制文件 / 文本（优先级依次）----
+    let mut body_bytes: Vec<u8> = Vec::new();
+    let mut multipart_ct: Option<String> = None;
+    let mut file_ct: Option<String> = None;
+    if let Some(parts) = &req.multipart {
+        if !parts.is_empty() {
+            match build_multipart(parts, &started) {
+                Ok((buf, boundary)) => {
+                    body_bytes = buf;
+                    multipart_ct = Some(format!("multipart/form-data; boundary={boundary}"));
+                }
+                Err(msg) => {
+                    return ResponseResult::fail(msg, started.elapsed().as_millis() as u64);
+                }
+            }
+        }
+    } else if let Some(path) = &req.body_file {
+        if !path.trim().is_empty() {
+            match std::fs::read(path) {
+                Ok(b) => {
+                    body_bytes = b;
+                    file_ct = Some(guess_content_type(path).to_string());
+                }
+                Err(e) => {
+                    return ResponseResult::fail(
+                        format!("读取文件失败 {path}: {e}"),
+                        started.elapsed().as_millis() as u64,
+                    );
+                }
+            }
+        }
+    } else if let Some(b) = &req.body {
+        body_bytes = b.clone().into_bytes();
+    }
+
+    let mut has_content_type = false;
     for (k, v) in &req.headers {
         let key = k.trim();
         if key.is_empty() {
@@ -152,13 +285,22 @@ fn send_inner(req: RequestArgs) -> ResponseResult {
         if key.eq_ignore_ascii_case("host") || key.eq_ignore_ascii_case("content-length") {
             continue;
         }
+        if key.eq_ignore_ascii_case("content-type") {
+            if multipart_ct.is_some() {
+                continue; // multipart 边界必须由我们生成
+            }
+            has_content_type = true;
+        }
         rb = rb.header(key, v.as_str());
     }
+    if let Some(ct) = &multipart_ct {
+        rb = rb.header("Content-Type", ct.as_str());
+    } else if let Some(ct) = &file_ct {
+        if !has_content_type {
+            rb = rb.header("Content-Type", ct.as_str());
+        }
+    }
 
-    let body_bytes: Vec<u8> = match &req.body {
-        Some(b) => b.clone().into_bytes(),
-        None => Vec::new(),
-    };
     let run_err = |e: ureq::Error| match &e {
         ureq::Error::Timeout(_) => format!("请求超时（{} ms）", timeout_ms),
         ureq::Error::HostNotFound => "无法解析主机名".to_string(),
@@ -243,4 +385,311 @@ fn send_inner(req: RequestArgs) -> ResponseResult {
 #[tauri::command(async)]
 pub fn send_request(req: RequestArgs) -> ResponseResult {
     send_inner(req)
+}
+
+// ---------------------------------------------------------------- OAuth2 客户端凭证
+
+fn urlencode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OAuth2Args {
+    pub token_url: String,
+    pub client_id: String,
+    pub client_secret: String,
+    #[serde(default)]
+    pub scope: String,
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub verify_tls: Option<bool>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OAuth2Token {
+    pub ok: bool,
+    pub access_token: String,
+    pub token_type: String,
+    pub expires_in: Option<u64>,
+    pub error: Option<String>,
+}
+
+impl OAuth2Token {
+    fn fail(msg: String) -> Self {
+        OAuth2Token {
+            ok: false,
+            access_token: String::new(),
+            token_type: String::new(),
+            expires_in: None,
+            error: Some(msg),
+        }
+    }
+}
+
+#[tauri::command(async)]
+pub fn oauth2_token(args: OAuth2Args) -> OAuth2Token {
+    let raw = args.token_url.trim();
+    if raw.is_empty() {
+        return OAuth2Token::fail("Token URL 为空".to_string());
+    }
+    let url = if raw.contains("://") {
+        raw.to_string()
+    } else {
+        format!("http://{raw}")
+    };
+    let timeout_ms = args.timeout_ms.unwrap_or(30_000).max(1);
+    let verify_tls = args.verify_tls.unwrap_or(true);
+    let tls = ureq::tls::TlsConfig::builder()
+        .disable_verification(!verify_tls)
+        .build();
+    let config = Agent::config_builder()
+        .timeout_global(Some(Duration::from_millis(timeout_ms)))
+        .http_status_as_error(false)
+        .user_agent(format!("Pulse/{}", env!("CARGO_PKG_VERSION")))
+        .tls_config(tls)
+        .build();
+    let agent: Agent = config.into();
+
+    let mut form = format!(
+        "grant_type=client_credentials&client_id={}&client_secret={}",
+        urlencode(&args.client_id),
+        urlencode(&args.client_secret)
+    );
+    if !args.scope.trim().is_empty() {
+        form.push_str(&format!("&scope={}", urlencode(args.scope.trim())));
+    }
+
+    let resp = match agent
+        .post(&url)
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .header("Accept", "application/json")
+        .send(form)
+    {
+        Ok(r) => r,
+        Err(e) => return OAuth2Token::fail(format!("请求 Token 失败: {e}")),
+    };
+    let status = resp.status().as_u16();
+    let mut resp = resp;
+    let text = resp
+        .body_mut()
+        .with_config()
+        .limit(1024 * 1024)
+        .read_to_string()
+        .unwrap_or_default();
+    let parsed: serde_json::Value = match serde_json::from_str(&text) {
+        Ok(v) => v,
+        Err(_) => {
+            let preview: String = text.chars().take(200).collect();
+            return OAuth2Token::fail(format!("Token 端点返回非 JSON (HTTP {status}): {preview}"));
+        }
+    };
+    if status >= 400 || parsed.get("access_token").is_none() {
+        let err = parsed
+            .get("error_description")
+            .and_then(|v| v.as_str())
+            .or_else(|| parsed.get("error").and_then(|v| v.as_str()))
+            .unwrap_or("unknown error");
+        return OAuth2Token::fail(format!("HTTP {status}: {err}"));
+    }
+    OAuth2Token {
+        ok: true,
+        access_token: parsed
+            .get("access_token")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        token_type: parsed
+            .get("token_type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Bearer")
+            .to_string(),
+        expires_in: parsed.get("expires_in").and_then(|v| v.as_u64()),
+        error: None,
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    fn find_subslice(hay: &[u8], needle: &[u8]) -> Option<usize> {
+        hay.windows(needle.len()).position(|w| w == needle)
+    }
+
+    /// 起一个一次性本地 HTTP 服务：收完整请求后回 200 + JSON + Set-Cookie，返回收到的原始请求字节
+    fn spawn_echo_server() -> (String, std::thread::JoinHandle<Vec<u8>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut buf: Vec<u8> = Vec::new();
+            let mut tmp = [0u8; 8192];
+            loop {
+                let n = sock.read(&mut tmp).unwrap();
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&tmp[..n]);
+                if let Some(pos) = find_subslice(&buf, b"\r\n\r\n") {
+                    let head = String::from_utf8_lossy(&buf[..pos]).to_lowercase();
+                    let cl = head
+                        .lines()
+                        .find_map(|l| {
+                            l.strip_prefix("content-length:")
+                                .and_then(|v| v.trim().parse::<usize>().ok())
+                        })
+                        .unwrap_or(0);
+                    if buf.len() >= pos + 4 + cl {
+                        break;
+                    }
+                }
+            }
+            let body = "{\"ok\":true,\"from\":\"echo\"}";
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nSet-Cookie: sid=xyz; Path=/\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = sock.write_all(resp.as_bytes());
+            let _ = sock.flush();
+            buf
+        });
+        (format!("http://{}", addr), handle)
+    }
+
+    #[test]
+    fn multipart_builds_body_with_text_and_file() {
+        let (base, handle) = spawn_echo_server();
+        let tmp = std::env::temp_dir().join("pulse_test_upload.txt");
+        std::fs::write(&tmp, b"file-content-123").unwrap();
+
+        let res = send_inner(RequestArgs {
+            method: "POST".into(),
+            url: format!("{base}/upload"),
+            headers: vec![("X-Test".into(), "1".into())],
+            body: None,
+            multipart: Some(vec![
+                MultipartPart {
+                    key: "name".into(),
+                    value: Some("aheng".into()),
+                    part_type: None,
+                    file_path: None,
+                },
+                MultipartPart {
+                    key: "file".into(),
+                    value: None,
+                    part_type: Some("file".into()),
+                    file_path: Some(tmp.to_string_lossy().to_string()),
+                },
+            ]),
+            body_file: None,
+            timeout_ms: Some(5000),
+            follow_redirects: None,
+            verify_tls: None,
+        });
+        let raw = handle.join().unwrap();
+        let req_text = String::from_utf8_lossy(&raw).to_string();
+
+        assert!(res.ok, "请求失败: {:?}", res.error);
+        assert_eq!(res.status, 200);
+        assert_eq!(res.status_text, "OK");
+        assert!(res.body_text.contains("\"from\":\"echo\""));
+        assert!(res.is_text);
+        assert!(res.headers.iter().any(|(k, v)| k.eq_ignore_ascii_case("set-cookie") && v.contains("sid=xyz")));
+        assert!(req_text.contains("multipart/form-data; boundary="), "缺 multipart content-type: {}", req_text);
+        assert!(req_text.contains("name=\"name\""), "缺文本字段");
+        assert!(req_text.contains("aheng"), "缺文本字段值");
+        assert!(req_text.contains("filename=\"pulse_test_upload.txt\""), "缺文件名");
+        assert!(req_text.contains("file-content-123"), "缺文件内容");
+        assert!(req_text.to_lowercase().contains("x-test: 1"), "缺请求头: {}", req_text);
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn binary_body_sends_raw_file_bytes() {
+        let (base, handle) = spawn_echo_server();
+        let tmp = std::env::temp_dir().join("pulse_test_bin.bin");
+        std::fs::write(&tmp, [0u8, 1, 2, 250, 251, 252]).unwrap();
+        let res = send_inner(RequestArgs {
+            method: "PUT".into(),
+            url: format!("{base}/raw"),
+            headers: vec![],
+            body: None,
+            multipart: None,
+            body_file: Some(tmp.to_string_lossy().to_string()),
+            timeout_ms: Some(5000),
+            follow_redirects: None,
+            verify_tls: None,
+        });
+        let raw = handle.join().unwrap();
+        assert!(res.ok, "请求失败: {:?}", res.error);
+        assert_eq!(res.status, 200);
+        assert!(raw.windows(4).any(|w| w == [0u8, 1, 2, 250]), "原始字节没发出去");
+        assert!(String::from_utf8_lossy(&raw).contains("PUT /raw"));
+        let _ = std::fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn json_body_and_query_go_out_as_expected() {
+        let (base, handle) = spawn_echo_server();
+        let res = send_inner(RequestArgs {
+            method: "POST".into(),
+            url: format!("{base}/q?x=1"),
+            headers: vec![("Content-Type".into(), "application/json".into())],
+            body: Some("{\"a\":1}".into()),
+            multipart: None,
+            body_file: None,
+            timeout_ms: Some(5000),
+            follow_redirects: None,
+            verify_tls: None,
+        });
+        let raw = handle.join().unwrap();
+        let txt = String::from_utf8_lossy(&raw).to_string();
+        assert!(res.ok);
+        assert!(txt.starts_with("POST /q?x=1 HTTP/1.1"));
+        assert!(txt.to_lowercase().contains("content-type: application/json"));
+        assert!(txt.contains("{\"a\":1}"));
+    }
+
+    #[test]
+    fn empty_url_and_bad_file_report_errors() {
+        let r = send_inner(RequestArgs {
+            method: "GET".into(),
+            url: "  ".into(),
+            headers: vec![],
+            body: None,
+            multipart: None,
+            body_file: None,
+            timeout_ms: None,
+            follow_redirects: None,
+            verify_tls: None,
+        });
+        assert!(!r.ok && r.error.as_deref().unwrap_or("").contains("URL"));
+
+        let r2 = send_inner(RequestArgs {
+            method: "POST".into(),
+            url: "http://127.0.0.1:1/x".into(),
+            headers: vec![],
+            body: None,
+            multipart: None,
+            body_file: Some("/nonexistent/pulse/nope.bin".into()),
+            timeout_ms: Some(2000),
+            follow_redirects: None,
+            verify_tls: None,
+        });
+        assert!(!r2.ok && r2.error.as_deref().unwrap_or("").contains("读取文件失败"));
+    }
 }

@@ -71,3 +71,18 @@ export async function saveJsonFileDialog(defaultPath) {
     return null;
   }
 }
+
+/** 通用「打开文件」对话框（不限制后缀）→ 绝对路径或 null */
+export async function openAnyFile() {
+  try {
+    const res = await window.__TAURI__.dialog.open({ multiple: false });
+    return pathOf(res);
+  } catch (e) {
+    console.error('打开文件对话框失败', e);
+    return null;
+  }
+}
+
+export function oauth2Token(args) {
+  return invoke('oauth2_token', { args });
+}

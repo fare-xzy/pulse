@@ -382,3 +382,10 @@ input, select, textarea { font-family: inherit; font-size: inherit; color: var(-
 ::-webkit-scrollbar { width: 9px; height: 9px; }
 ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 5px; }
 ::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+
+/* multipart 表单 */
+.mp { display: flex; flex-direction: column; gap: 4px; }
+.mp-row { display: grid; grid-template-columns: 18px 1fr 78px 1.6fr 24px; gap: 6px; align-items: center; }
+.mp-row input, .mp-row select { height: 28px; padding: 0 8px; border: 1px solid var(--border); border-radius: 5px; background: var(--panel); font-family: var(--mono); font-size: 12px; min-width: 0; }
+.mp-row .mp-val[readonly] { cursor: pointer; color: var(--muted); }
+.mp-row.kv-off input, .mp-row.kv-off select { opacity: 0.45; }
