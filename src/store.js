@@ -98,6 +98,22 @@ export function findRequestWithAncestors(items, id, ancestors = []) {
   return null;
 }
 
+/** 定位节点：返回 { item, parentItems, index }（parentItems 就是它所在的那个数组，拖拽排序用） */
+export function locateItem(collection, id) {
+  function walk(arr) {
+    for (let i = 0; i < arr.length; i += 1) {
+      const it = arr[i];
+      if (it.id === id) return { item: it, parentItems: arr, index: i };
+      if (Array.isArray(it.items)) {
+        const hit = walk(it.items);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  }
+  return walk((collection && collection.items) || []);
+}
+
 /** 删掉 items 树里 id 对应的节点（递归） */
 export function removeItemById(items, id) {
   if (!Array.isArray(items)) return false;

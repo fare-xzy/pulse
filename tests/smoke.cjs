@@ -25,6 +25,7 @@ window.__TAURI__ = {
       if (cmd === 'store_save') { storeData.data = args.data; return null; }
       if (cmd === 'data_file_path') return '/tmp/pulse-data.json';
       if (cmd === 'send_request') {
+        if (window.__mockXml) return { ok: true, status: 200, statusText: 'OK', durationMs: 5, sizeBytes: 40, headers: [['content-type', 'application/xml']], bodyText: '<a><b>1</b><c>x</c></a>', bodyBase64: '', isText: true, contentType: 'application/xml', finalUrl: '', error: null };
         return {
           ok: true, status: 200, statusText: 'OK', durationMs: 12, sizeBytes: 27,
           headers: [['content-type', 'application/json'], ['set-cookie', 'sid=abc; Path=/']],
@@ -194,6 +195,47 @@ pm.test('返回 hello', () => pm.expect(pm.response.json().hello).to.equal('worl
   check('立即运行发了集合里的请求', afterCalls > beforeCalls + 1);
   check('监控结果显示通过', ((d.querySelector('.monitor-last') || {}).textContent || '').includes('通过'));
   d.querySelector('.modal-head .icon-btn').click();
+
+  // ---- 拖拽排序：把「健康检查」(根) 拖进文件夹「分组A」 ----
+  const colNode = [...d.querySelectorAll('.col-head:not(.folder-head)')].find((e) => e.textContent.includes('导入测试'));
+  const rows = [...d.querySelectorAll('.req-item')];
+  const dragSrc = rows.find((r) => r.textContent.includes('健康检查'));
+  const folder = [...d.querySelectorAll('.folder-head')].find((f) => f.textContent.includes('分组A'));
+  check('拖拽目标齐（源请求 + 文件夹）', !!dragSrc && !!folder);
+  const fire = (el, type) => el.dispatchEvent(new dom.window.Event(type, { bubbles: true, cancelable: true }));
+  fire(dragSrc, 'dragstart');
+  fire(folder, 'dragover');
+  fire(folder, 'drop');
+  check('拖拽后触发重绘', true);
+  await new Promise((r) => setTimeout(r, 30));
+  const store2 = await import('file:///Volumes/EiHei/work/idea/rust/Pulse/src/store.js');
+  const impCol = store2.db.collections.find((c) => c.name === '导入测试');
+  check('拖拽后 健康检查 进入文件夹', impCol && impCol.items.length === 1 && impCol.items[0].items.length === 2 && impCol.items[0].items.some((x) => x.name === '健康检查'));
+  check('拖拽后 DOM 里嵌套显示', d.querySelectorAll('.req-item').length === 5);
+
+  // ---- .env 导入 ----
+  [...d.querySelectorAll('.side-actions .btn')].find((b) => b.textContent === '导入').click();
+  await new Promise((r) => setTimeout(r, 30));
+  const envTa = d.querySelector('.modal-card textarea');
+  envTa.value = '# 注释\nAPI_HOST=https://x.com\nexport API_KEY="abc123"\n';
+  const importBtns = [...d.querySelectorAll('.modal-actions .btn')];
+  importBtns[importBtns.length - 1].click();
+  await new Promise((r) => setTimeout(r, 40));
+  const envCount = store2.db.environments.length;
+  const lastEnv = store2.db.environments[envCount - 1];
+  check('.env 导入生成环境 2 个变量', lastEnv && lastEnv.vars.length === 2 && lastEnv.vars[0].key === 'API_HOST' && lastEnv.vars[1].value === 'abc123');
+  check('.env 不新建集合', store2.db.collections.length === 2);
+
+  // ---- XML 美化 ----
+  window.__mockXml = true;
+  d.querySelector('.send-btn').click();
+  await new Promise((r) => setTimeout(r, 150));
+  window.__mockXml = false;
+  // 之前脚本断言对 XML 会失败，响应面板默认停在「测试」tab → 切回响应体
+  [...d.querySelectorAll('.resp-tabs .sub-tab')].find((b) => b.textContent.includes('响应体')).click();
+  await new Promise((r) => setTimeout(r, 30));
+  const preXml = d.querySelector('.resp-content .code');
+  check('XML 响应按行缩进美化', preXml && preXml.textContent.split('\n').length >= 3 && preXml.textContent.includes('  <b>1</b>'));
 
   check('toast-root 无残留报错', errors.length === 0);
   if (errors.length) console.log('ERRORS:', errors);

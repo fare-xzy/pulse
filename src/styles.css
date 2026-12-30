@@ -461,3 +461,8 @@ mark { background: #ffe58f; color: #111; border-radius: 2px; padding: 0 1px; }
 .monitor-last.ok { color: var(--green); }
 .monitor-last.bad { color: var(--red); }
 .monitor-last.muted { color: var(--muted); }
+
+/* 拖拽排序 */
+.req-item, .folder-head, .col-head { position: relative; }
+.dragging { opacity: 0.4; }
+.drop-hover { outline: 2px dashed var(--accent); outline-offset: -2px; background: var(--accent-soft) !important; }

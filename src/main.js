@@ -16,6 +16,7 @@ import {
   storeCookiesFromResponse,
   cookieHeaderFor,
   findRequest,
+  locateItem,
   removeItemById,
   collectRequestIds,
   countRequests,
@@ -191,15 +192,15 @@ function renderCollections(root) {
   }
   for (const col of db.collections) {
     const open = state.expanded.has(col.id);
-    root.append(
-      h('div', { class: 'col-head', onclick: () => { open ? state.expanded.delete(col.id) : state.expanded.add(col.id); renderSidebar(); } },
-        h('span', { class: 'caret' }, open ? '▾' : '▸'),
-        h('span', { class: 'col-name' }, col.name),
-        h('span', { class: 'col-count' }, String(countRequests(col.items))),
-        h('button', { class: 'icon-btn', title: '集合设置（名称 / 描述 / 集合级脚本）', onclick: (e) => { e.stopPropagation(); openCollectionSettingsModal(col); } }, '⚙'),
-        h('button', { class: 'icon-btn', title: '删除集合', onclick: (e) => { e.stopPropagation(); confirmDeleteCollection(col); } }, '✕'),
-      ),
+    const colHead = h('div', { class: 'col-head', onclick: () => { open ? state.expanded.delete(col.id) : state.expanded.add(col.id); renderSidebar(); } },
+      h('span', { class: 'caret' }, open ? '▾' : '▸'),
+      h('span', { class: 'col-name' }, col.name),
+      h('span', { class: 'col-count' }, String(countRequests(col.items))),
+      h('button', { class: 'icon-btn', title: '集合设置（名称 / 描述 / 集合级脚本）', onclick: (e) => { e.stopPropagation(); openCollectionSettingsModal(col); } }, '⚙'),
+      h('button', { class: 'icon-btn', title: '删除集合', onclick: (e) => { e.stopPropagation(); confirmDeleteCollection(col); } }, '✕'),
     );
+    wireDrop(colHead, (dg) => moveItemTo(dg.colId, dg.item, col.id, col.items, col.items.length));
+    root.append(colHead);
     if (open) renderItemList(root, col, col.items, 0);
   }
   root.append(
@@ -214,6 +215,67 @@ function renderCollections(root) {
   );
 }
 
+function subtreeHasArray(node, arr) {
+  if (!node || !Array.isArray(node.items)) return false;
+  if (node.items === arr) return true;
+  return node.items.some((c) => subtreeHasArray(c, arr));
+}
+
+function moveItemTo(srcColId, item, destColId, destArr, destIndex) {
+  if (!item || !destArr) return;
+  const srcCol = db.collections.find((c) => c.id === srcColId);
+  const destCol = db.collections.find((c) => c.id === destColId);
+  if (!srcCol || !destCol) return;
+  if (destArr === item.items || subtreeHasArray(item, destArr)) {
+    toast('不能把文件夹拖进自己里面', 'err');
+    return;
+  }
+  const loc = locateItem(srcCol, item.id);
+  if (!loc) return;
+  const sameArr = loc.parentItems === destArr;
+  const want = destIndex == null ? destArr.length : destIndex;
+  const adj = sameArr && loc.index < want ? want - 1 : want;
+  loc.parentItems.splice(loc.index, 1);
+  destArr.splice(Math.min(Math.max(0, adj), destArr.length), 0, item);
+  state.expanded.add(item.id);
+  scheduleSave();
+  renderSidebar();
+}
+
+function wireDrag(el, colId, item) {
+  el.draggable = true;
+  el.addEventListener('dragstart', (e) => {
+    e.stopPropagation();
+    state.drag = { colId, item };
+    try {
+      e.dataTransfer.setData('text/plain', item.id);
+      e.dataTransfer.effectAllowed = 'move';
+    } catch { /* ignore */ }
+    el.classList.add('dragging');
+  });
+  el.addEventListener('dragend', () => {
+    el.classList.remove('dragging');
+    state.drag = null;
+  });
+}
+
+function wireDrop(el, onDrop) {
+  el.addEventListener('dragover', (e) => {
+    if (!state.drag) return;
+    e.preventDefault();
+    el.classList.add('drop-hover');
+  });
+  el.addEventListener('dragleave', () => el.classList.remove('drop-hover'));
+  el.addEventListener('drop', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    el.classList.remove('drop-hover');
+    const dg = state.drag;
+    state.drag = null;
+    if (dg) onDrop(dg);
+  });
+}
+
 function renderItemList(root, col, items, depth) {
   if (!items || !items.length) {
     if (depth === 0) root.append(h('div', { class: 'col-empty' }, '（空）'));
@@ -223,27 +285,33 @@ function renderItemList(root, col, items, depth) {
     const pad = 6 + depth * 14;
     if (it.kind === 'folder' || Array.isArray(it.items)) {
       const open = state.expanded.has(it.id);
-      root.append(
-        h('div', {
-          class: 'col-head folder-head',
-          style: `padding-left:${pad}px`,
-          onclick: () => { open ? state.expanded.delete(it.id) : state.expanded.add(it.id); renderSidebar(); },
-        },
-          h('span', { class: 'caret' }, open ? '▾' : '▸'),
-          h('span', { class: 'col-name' }, it.name || '文件夹'),
-          h('span', { class: 'col-count' }, String(countRequests(it.items))),
-          h('button', { class: 'icon-btn', title: '删除文件夹', onclick: (e) => { e.stopPropagation(); confirmDeleteItem(col, it); } }, '✕'),
-        ),
+      const folderRow = h('div', {
+        class: 'col-head folder-head',
+        style: `padding-left:${pad}px`,
+        onclick: () => { open ? state.expanded.delete(it.id) : state.expanded.add(it.id); renderSidebar(); },
+      },
+        h('span', { class: 'caret' }, open ? '▾' : '▸'),
+        h('span', { class: 'col-name' }, it.name || '文件夹'),
+        h('span', { class: 'col-count' }, String(countRequests(it.items))),
+        h('button', { class: 'icon-btn', title: '删除文件夹', onclick: (e) => { e.stopPropagation(); confirmDeleteItem(col, it); } }, '✕'),
       );
+      wireDrag(folderRow, col.id, it);
+      wireDrop(folderRow, (dg) => moveItemTo(dg.colId, dg.item, col.id, it.items, it.items.length));
+      root.append(folderRow);
       if (open) renderItemList(root, col, it.items, depth + 1);
     } else {
-      root.append(
-        h('div', { class: 'req-item', style: `padding-left:${pad + 12}px`, title: it.url || '', onclick: () => openFromCollection(col.id, it) },
-          methodBadge(it.method),
-          h('span', { class: 'req-name' }, it.name || it.url || '未命名'),
-          h('button', { class: 'icon-btn req-del', title: '删除请求', onclick: (e) => { e.stopPropagation(); deleteRequest(col, it); } }, '✕'),
-        ),
+      const reqRow = h('div', { class: 'req-item', style: `padding-left:${pad + 12}px`, title: it.url || '', onclick: () => openFromCollection(col.id, it) },
+        methodBadge(it.method),
+        h('span', { class: 'req-name' }, it.name || it.url || '未命名'),
+        h('button', { class: 'icon-btn req-del', title: '删除请求', onclick: (e) => { e.stopPropagation(); deleteRequest(col, it); } }, '✕'),
       );
+      wireDrag(reqRow, col.id, it);
+      wireDrop(reqRow, (dg) => {
+        const loc = locateItem(col, it.id);
+        if (!loc) return;
+        moveItemTo(dg.colId, dg.item, col.id, loc.parentItems, loc.index);
+      });
+      root.append(reqRow);
     }
   }
 }
@@ -363,7 +431,7 @@ function openImportModal() {
         toast('读取文件失败: ' + (e && e.message ? e.message : e), 'err');
       }
     } }, '从文件选择 JSON…'),
-    h('div', { class: 'hint' }, '支持：Postman Collection v2.0/v2.1 JSON、OpenAPI 3 / Swagger JSON、HAR 抓包 JSON、cURL 命令（直接贴文本）。自动识别格式。'),
+    h('div', { class: 'hint' }, '支持：Postman Collection v2.0/v2.1 JSON、OpenAPI 3 / Swagger JSON、HAR 抓包 JSON、cURL 命令、.env 变量文件（KEY=VALUE）。自动识别格式。'),
     ta,
     h('div', { class: 'modal-actions' },
       h('button', { class: 'btn', onclick: closeModal }, '取消'),
@@ -410,6 +478,30 @@ function doImportPostman(text) {
     } catch (e) {
       toast(e.message || 'cURL 解析失败', 'err');
     }
+    return;
+  }
+
+  // .env 变量文件（KEY=VALUE 多行）
+  if (!raw.startsWith('{') && !raw.startsWith('[') && /^\s*(export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=/m.test(raw)) {
+    const vars = [];
+    for (const line of raw.split(/\r?\n/)) {
+      const t = line.trim();
+      if (!t || t.startsWith('#')) continue;
+      const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(t);
+      if (!m) continue;
+      let v = m[2].trim();
+      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+      vars.push({ key: m[1], value: v, enabled: true });
+    }
+    if (!vars.length) { toast('没解析到变量', 'err'); return; }
+    const env = { id: uid(), name: uniqueName('.env 导入', db.environments), vars };
+    db.environments.push(env);
+    if (!db.activeEnvId) db.activeEnvId = env.id;
+    scheduleSave();
+    renderEnvSelect();
+    renderSidebar();
+    closeModal();
+    toast(`已导入 .env 变量 ${vars.length} 个到环境「${env.name}」`);
     return;
   }
 
@@ -1226,6 +1318,24 @@ function renderTests(tab) {
   return wrap;
 }
 
+function formatXml(xml) {
+  const lines = String(xml)
+    .replace(/>\s*</g, '>\n<')
+    .split('\n')
+    .map((x) => x.trim())
+    .filter(Boolean);
+  let pad = 0;
+  const out = [];
+  for (const line of lines) {
+    if (/^<\//.test(line)) pad = Math.max(0, pad - 1);
+    out.push('  '.repeat(pad) + line);
+    const opens = /^<[^!?/][^>]*>/.test(line);
+    const closesOnSameLine = /<\/[^>]+>\s*$/.test(line) || /\/>\s*$/.test(line);
+    if (opens && !closesOnSameLine) pad += 1;
+  }
+  return out.join('\n');
+}
+
 function highlightJson(text) {
   // 只转义 & < >（不能转义 " —— 正则要靠引号识别字符串）
   const esc = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -1251,11 +1361,18 @@ function renderRespBody(r, tab) {
   }
   const text = r.bodyText || '';
   let pretty = null;
-  try { pretty = JSON.stringify(JSON.parse(text), null, 2); } catch { /* 非 JSON */ }
+  let isJson = false;
+  try {
+    pretty = JSON.stringify(JSON.parse(text), null, 2);
+    isJson = true;
+  } catch { /* 非 JSON */ }
+  if (pretty == null && /xml/i.test(r.contentType || '') && text.trim().startsWith('<')) pretty = formatXml(text);
   const showPretty = pretty != null && tab.pretty;
   const pre = h('pre', { class: 'code' });
-  if (showPretty) pre.innerHTML = highlightJson(pretty);
-  else pre.textContent = text;
+  if (showPretty) {
+    if (isJson) pre.innerHTML = highlightJson(pretty);
+    else pre.textContent = pretty;
+  } else pre.textContent = text;
   const findIn = h('input', { class: 'find-input', placeholder: '查找…', spellcheck: 'false' });
   const findInfo = h('span', { class: 'find-info' });
   findIn.addEventListener('input', () => {
