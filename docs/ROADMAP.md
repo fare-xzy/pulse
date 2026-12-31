@@ -91,7 +91,7 @@
 | 6 | 🟡 多协议：✅ WebSocket（ws/wss，手写 RFC6455：握手、文本/二进制帧、ping→pong、close）／ gRPC ⬜（需 HTTP/2 + protobuf 依赖） | | L |
 
 ### P4 — 智能 / 可选
-- AI 生成请求/断言/文档（接 LLM）、MCP 暴露、压测（虚拟用户）、API 文档站生成
+- 🟡 AI 生成请求/断言/文档（接 LLM）⬜、MCP 暴露 ⬜、✅ 压测（虚拟用户并发 / 持续或总次数 / RPS·P50·P90·P95·P99·错误分布 / JSON+HTML 报告）、API 文档站生成 ✅（Markdown/HTML）
 
 ### 明确不做（本地版）
 云同步、团队 workspace、评论协作、API Governance、Spec Hub、SaaS Monitor 告警体系、Postman 生态集成。
@@ -147,3 +147,4 @@
 - ✅ 历史记录：搜索（URL/方法）+ 单条删除
 - ✅ 版本 0.2.0：补齐 CHANGELOG.md、README 功能清单、打包发布
 - ✅ 打包发布：`cargo tauri build` 出 Pulse.app + `dist/Pulse_0.2.0_aarch64.dmg`（release: lto+opt-s，离线构建）
+- ✅ 压测（顶栏「压测」）：对当前标签页请求做负载测试；参数 并发/持续秒/总次数/间隔；实时 KPI（已发/成功/失败/RPS/平均/P95/P99/最大）+ 状态码/错误分布；停止；导出 JSON/HTML 报告；`src/loadtest.js` 纯函数 + `tests/load.test.mjs`

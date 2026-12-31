@@ -27,6 +27,7 @@ import { runOne, buildRequest } from './run.js';
 import { GENERATORS, toCurl } from './codegen.js';
 import { flattenRequests, parseDataFile, buildJUnit, buildHtmlReport } from './runner.js';
 import { toMarkdown, toHtmlDoc } from './docs.js';
+import { summarizeLoad, buildLoadHtmlReport } from './loadtest.js';
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
 const els = {};
@@ -102,6 +103,7 @@ function buildShell() {
     ),
     h('div', { class: 'topbar-spacer' }),
     els.envSelect,
+    h('button', { class: 'btn btn-ghost', onclick: openLoadModal, title: '压测当前请求' }, '压测'),
     h('button', { class: 'btn btn-ghost', onclick: openWsModal, title: 'WebSocket 客户端' }, 'WS'),
     h('button', { class: 'btn btn-ghost', onclick: openEnvModal, title: '管理环境变量' }, '环境变量'),
     h('button', { class: 'btn btn-ghost', onclick: openSettingsModal, title: '设置' }, '设置'),
@@ -1716,6 +1718,175 @@ function openSaveModal(tab) {
   setTimeout(() => nameInput.focus(), 30);
 }
 
+// ---------------------------------------------------------------- 压测（负载测试）
+
+function openLoadModal() {
+  const tab = activeTab();
+  if (!tab) { toast('先打开一个请求标签页，压测打的是当前请求', 'err'); return; }
+  const d = tab.draft;
+  let running = false;
+  let stopRequested = false;
+  let statsTimer = null;
+  let samples = [];
+  let wallStart = 0;
+  let lastSummary = null;
+
+  const concIn = h('input', { class: 'text-input', type: 'number', min: '1', max: '500' });
+  concIn.value = '10';
+  const durIn = h('input', { class: 'text-input', type: 'number', min: '1', max: '3600' });
+  durIn.value = '10';
+  const countIn = h('input', { class: 'text-input', type: 'number', min: '0' });
+  countIn.value = '0';
+  const delayIn = h('input', { class: 'text-input', type: 'number', min: '0' });
+  delayIn.value = '0';
+
+  const kpiEl = h('div', { class: 'load-kpi' });
+  const distEl = h('div', { class: 'load-dist' });
+  const statusEl = h('div', { class: 'hint load-status' }, '未开始');
+
+  const renderKpi = (st) => {
+    kpiEl.innerHTML = '';
+    const items = [
+      ['已发', st ? st.total : 0],
+      ['成功', st ? st.ok : 0],
+      ['失败', st ? st.failed : 0],
+      ['RPS', st ? st.rps : 0],
+      ['平均', (st ? st.avg : 0) + 'ms'],
+      ['P95', (st ? st.p95 : 0) + 'ms'],
+      ['P99', (st ? st.p99 : 0) + 'ms'],
+      ['最大', (st ? st.max : 0) + 'ms'],
+    ];
+    for (const [k, v] of items) {
+      kpiEl.append(h('div', { class: 'load-cell' },
+        h('div', { class: 'load-v' }, String(v)),
+        h('div', { class: 'load-l' }, k),
+      ));
+    }
+  };
+  const renderDist = (st) => {
+    distEl.innerHTML = '';
+    if (!st) return;
+    const sts = Object.entries(st.statuses || {}).map(([k, v]) => `${k}: ${v}`).join('  ·  ');
+    const ers = Object.entries(st.errors || {}).map(([k, v]) => `${k} ×${v}`).join('  ·  ');
+    distEl.append(
+      h('div', { class: 'hint' }, '状态码：' + (sts || '—')),
+      h('div', { class: 'hint' }, '错误：' + (ers || '—')),
+    );
+  };
+
+  const exportBtns = h('div', { class: 'load-exports' });
+  const exportReport = async (kind) => {
+    if (!lastSummary) return;
+    const meta = { name: d.name || d.url, method: d.method, url: d.url, concurrency: concIn.value, finishedAt: new Date().toLocaleString() };
+    const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+    const base = String(d.name || 'loadtest').replace(/[^\w\u4e00-\u9fa5-]+/g, '_');
+    let content;
+    let defName;
+    if (kind === 'json') {
+      content = JSON.stringify({ meta, summary: lastSummary, samples }, null, 2);
+      defName = `${base}_load_${stamp}.json`;
+    } else {
+      content = buildLoadHtmlReport(meta, lastSummary);
+      defName = `${base}_load_${stamp}.html`;
+    }
+    const path = await api.saveTextFileDialog(defName);
+    if (!path) return;
+    try {
+      await api.writeTextFile(path, content);
+      toast('已导出: ' + path);
+    } catch (e) {
+      toast('导出失败: ' + (e && e.message ? e.message : e), 'err');
+    }
+  };
+
+  const startBtn = h('button', { class: 'btn btn-primary', onclick: () => startLoad() }, '开始压测');
+  const stopBtn = h('button', { class: 'btn', disabled: true, onclick: () => { stopRequested = true; statusEl.textContent = '正在停止（等当前请求结束）…'; } }, '停止');
+
+  async function startLoad() {
+    if (running) return;
+    const conc = Math.max(1, Math.min(500, Number(concIn.value) || 1));
+    const durSec = Math.max(1, Math.min(3600, Number(durIn.value) || 10));
+    const totalLimit = Math.max(0, Math.floor(Number(countIn.value) || 0));
+    const delayMs = Math.max(0, Number(delayIn.value) || 0);
+    running = true;
+    stopRequested = false;
+    samples = [];
+    lastSummary = null;
+    exportBtns.innerHTML = '';
+    renderDist(null);
+    renderKpi(null);
+    startBtn.disabled = true;
+    stopBtn.disabled = false;
+    statusEl.textContent = `运行中：并发 ${conc}，最多 ${durSec}s` + (totalLimit ? ` / ${totalLimit} 次` : '');
+    wallStart = Date.now();
+    const deadline = wallStart + durSec * 1000;
+    let issued = 0;
+
+    const worker = async () => {
+      while (!stopRequested) {
+        if (Date.now() >= deadline) return;
+        if (totalLimit > 0 && issued >= totalLimit) return;
+        issued += 1;
+        const out = await runOne({
+          draft: d,
+          collectionId: tab.collectionId,
+          requestId: tab.requestId,
+          localVars: tab.localVars || {},
+          iteration: 1,
+          requestName: d.name,
+        });
+        const resp = out.response || { ok: false, status: 0, durationMs: 0, error: out.error || '未发送' };
+        samples.push({ ok: !!resp.ok, status: resp.status || 0, ms: resp.durationMs || 0, error: resp.error || '' });
+        if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+      }
+    };
+
+    statsTimer = setInterval(() => {
+      const st = summarizeLoad(samples, Date.now() - wallStart);
+      renderKpi(st);
+      renderDist(st);
+      statusEl.textContent = `运行中：已发 ${samples.length} 次 · ${((Date.now() - wallStart) / 1000).toFixed(1)}s` + (totalLimit ? ` / ${totalLimit}` : ` / ${durSec}s`);
+    }, 400);
+
+    await Promise.all(Array.from({ length: conc }, () => worker()));
+    if (statsTimer) { clearInterval(statsTimer); statsTimer = null; }
+    running = false;
+    startBtn.disabled = false;
+    stopBtn.disabled = true;
+    const summary = summarizeLoad(samples, Date.now() - wallStart);
+    lastSummary = summary;
+    renderKpi(summary);
+    renderDist(summary);
+    statusEl.textContent = `完成：共 ${summary.total} 次，失败 ${summary.failed}，耗时 ${(summary.wallMs / 1000).toFixed(1)}s，RPS ${summary.rps}`;
+    exportBtns.append(
+      h('button', { class: 'btn', onclick: () => exportReport('json') }, '导出 JSON'),
+      h('button', { class: 'btn', onclick: () => exportReport('html') }, '导出 HTML 报告'),
+    );
+  }
+
+  state.loadCleanup = () => {
+    stopRequested = true;
+    if (statsTimer) { clearInterval(statsTimer); statsTimer = null; }
+  };
+
+  renderKpi(null);
+  const content = h('div', { class: 'form-col load-modal' },
+    h('div', { class: 'hint' }, `压测当前标签页的请求：${d.method} ${d.url || '(未填 URL)'}`),
+    h('div', { class: 'field-row' },
+      h('span', { class: 'field-label' }, '并发'), concIn,
+      h('span', { class: 'field-label' }, '持续(秒)'), durIn,
+      h('span', { class: 'field-label' }, '总次数'), countIn,
+      h('span', { class: 'field-label' }, '间隔 ms'), delayIn,
+    ),
+    h('div', { class: 'field-row' }, startBtn, stopBtn, statusEl),
+    kpiEl,
+    distEl,
+    exportBtns,
+    h('div', { class: 'hint' }, '总次数填 0 = 只按持续时间跑；填了数字则「到次数或到时间」先到者停。请求走完整链路（变量、鉴权、Cookie、脚本断言）。4xx/5xx 在状态码分布里看，并计入「2xx/3xx 成功率」。'),
+  );
+  openModal('压测 · 当前请求', content, { width: 780 });
+}
+
 // ---------------------------------------------------------------- WebSocket 客户端
 
 function openWsModal() {
@@ -2503,6 +2674,10 @@ export function closeModal() {
   if (state.wsModalCleanup) {
     try { state.wsModalCleanup(); } catch { /* ignore */ }
     state.wsModalCleanup = null;
+  }
+  if (state.loadCleanup) {
+    try { state.loadCleanup(); } catch { /* ignore */ }
+    state.loadCleanup = null;
   }
 }
 

@@ -325,6 +325,27 @@ pm.test('返回 hello', () => pm.expect(pm.response.json().hello).to.equal('worl
   check('删除一条历史', d.querySelectorAll('.hist-item').length === histAll - 1);
   d.querySelectorAll('.side-tab')[0].click();
 
+  // ---- 压测 ----
+  const loadBtn = [...d.querySelectorAll('.topbar .btn')].find((b) => b.textContent === '压测');
+  check('顶栏有 压测 按钮', !!loadBtn);
+  loadBtn.click();
+  await new Promise((r) => setTimeout(r, 40));
+  const loadInputs = [...d.querySelectorAll('.load-modal input[type=number]')];
+  check('压测弹窗 4 个数字框(并发/持续/总次数/间隔)', loadInputs.length === 4);
+  check('压测 KPI 8 格', d.querySelectorAll('.load-kpi .load-cell').length === 8);
+  loadInputs[0].value = '2'; // 并发
+  loadInputs[1].value = '30'; // 持续(秒) 不触发
+  loadInputs[2].value = '6'; // 总次数
+  [...d.querySelectorAll('.load-modal .btn')].find((b) => b.textContent === '开始压测').click();
+  await new Promise((r) => setTimeout(r, 500));
+  const statusText = (d.querySelector('.load-status') || {}).textContent || '';
+  check('压测完成 共 6 次', statusText.includes('完成') && statusText.includes('共 6 次'));
+  const kpiTexts = [...d.querySelectorAll('.load-kpi .load-v')].map((e) => e.textContent);
+  check('压测 KPI: 已发 6 / 成功 6 / 失败 0', kpiTexts[0] === '6' && kpiTexts[1] === '6' && kpiTexts[2] === '0');
+  check('压测状态码分布 200: 6', (d.querySelector('.load-dist') || {}).textContent.includes('200: 6'));
+  check('压测导出按钮出现', [...d.querySelectorAll('.load-exports .btn')].length === 2);
+  d.querySelector('.modal-head .icon-btn').click();
+
   check('toast-root 无残留报错', errors.length === 0);
   if (errors.length) console.log('ERRORS:', errors);
   console.log(failCount ? `FAILED ${failCount}` : 'ALL DONE');

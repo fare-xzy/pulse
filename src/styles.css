@@ -493,3 +493,14 @@ mark { background: #ffe58f; color: #111; border-radius: 2px; padding: 0 1px; }
 /* 历史记录删除按钮 */
 .hist-item:hover .hist-del { opacity: 1; }
 .hist-del { opacity: 0; }
+
+/* 压测弹窗 */
+.load-modal { gap: 8px; }
+.load-modal .field-label { flex: 0 0 auto; }
+.load-modal .text-input { max-width: 92px; }
+.load-kpi { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.load-cell { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; background: var(--panel-2); }
+.load-v { font-size: 18px; font-weight: 700; font-family: var(--mono); }
+.load-l { font-size: 11.5px; color: var(--muted); }
+.load-status { flex: 1; }
+.load-exports { display: flex; gap: 6px; justify-content: flex-end; }
