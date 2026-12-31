@@ -4,6 +4,8 @@
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
+use std::io::{Read, Write};
+use std::net::TcpListener;
 use std::time::{Duration, Instant};
 use ureq::Agent;
 
@@ -610,6 +612,13 @@ pub struct OAuth2Args {
     pub timeout_ms: Option<u64>,
     #[serde(default)]
     pub verify_tls: Option<bool>,
+    /// 默认 client_credentials；"authorization_code" 时用 code + redirect_uri 换 token
+    #[serde(default)]
+    pub grant_type: Option<String>,
+    #[serde(default)]
+    pub code: Option<String>,
+    #[serde(default)]
+    pub redirect_uri: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -658,11 +667,21 @@ pub fn oauth2_token(args: OAuth2Args) -> OAuth2Token {
         .build();
     let agent: Agent = config.into();
 
-    let mut form = format!(
-        "grant_type=client_credentials&client_id={}&client_secret={}",
-        urlencode(&args.client_id),
-        urlencode(&args.client_secret)
-    );
+    let mut form = if args.grant_type.as_deref() == Some("authorization_code") {
+        format!(
+            "grant_type=authorization_code&code={}&redirect_uri={}&client_id={}&client_secret={}",
+            urlencode(args.code.as_deref().unwrap_or("")),
+            urlencode(args.redirect_uri.as_deref().unwrap_or("")),
+            urlencode(&args.client_id),
+            urlencode(&args.client_secret)
+        )
+    } else {
+        format!(
+            "grant_type=client_credentials&client_id={}&client_secret={}",
+            urlencode(&args.client_id),
+            urlencode(&args.client_secret)
+        )
+    };
     if !args.scope.trim().is_empty() {
         form.push_str(&format!("&scope={}", urlencode(args.scope.trim())));
     }
@@ -902,6 +921,250 @@ mod tests {
     }
 }
 
+// ---------------------------------------------------------------- OAuth2 授权码流程（本地回调）
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthCodeArgs {
+    pub authorize_url: String,
+    pub redirect_uri: String,
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuthCodeResult {
+    pub ok: bool,
+    pub code: String,
+    pub error: Option<String>,
+}
+
+fn urldecode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' if i + 2 < bytes.len() => {
+                let hex = &s[i + 1..i + 3];
+                match u8::from_str_radix(hex, 16) {
+                    Ok(b) => {
+                        out.push(b);
+                        i += 3;
+                    }
+                    Err(_) => {
+                        out.push(bytes[i]);
+                        i += 1;
+                    }
+                }
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+fn html_escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn write_http(stream: &mut std::net::TcpStream, status: u16, content_type: &str, body: &str) {
+    let reason = match status {
+        200 => "OK",
+        400 => "Bad Request",
+        404 => "Not Found",
+        _ => "OK",
+    };
+    let head = format!(
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        status,
+        reason,
+        content_type,
+        body.as_bytes().len()
+    );
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(body.as_bytes());
+    let _ = stream.flush();
+}
+
+fn open_browser(url: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let r = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(target_os = "windows")]
+    let r = std::process::Command::new("cmd")
+        .args(["/C", "start", "", url])
+        .spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let r = std::process::Command::new("xdg-open").arg(url).spawn();
+    r.map(|_| ()).map_err(|e| format!("打开浏览器失败: {e}"))
+}
+
+/// 等浏览器回调：解析 GET <path>?code=…&state=… ；state 不匹配会拒
+fn wait_for_code(
+    listener: TcpListener,
+    path: &str,
+    state: &str,
+    timeout: Duration,
+) -> Result<String, String> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        if Instant::now() > deadline {
+            return Err("等待浏览器授权超时".to_string());
+        }
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(800)));
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let text = String::from_utf8_lossy(&buf[..n]).to_string();
+                let first = text.lines().next().unwrap_or("").to_string();
+                let target = first.split_whitespace().nth(1).unwrap_or("/").to_string();
+                let (req_path, query) = match target.find('?') {
+                    Some(i) => (target[..i].to_string(), target[i + 1..].to_string()),
+                    None => (target.clone(), String::new()),
+                };
+                if req_path != path {
+                    write_http(
+                        &mut stream,
+                        404,
+                        "text/plain; charset=utf-8",
+                        "not found",
+                    );
+                    continue;
+                }
+                let mut code = String::new();
+                let mut got_state = String::new();
+                let mut err = String::new();
+                for kv in query.split('&') {
+                    let mut it = kv.splitn(2, '=');
+                    let k = it.next().unwrap_or("");
+                    let v = it.next().unwrap_or("");
+                    let dv = urldecode(v);
+                    match k {
+                        "code" => code = dv,
+                        "state" => got_state = dv,
+                        "error" => err = dv,
+                        _ => {}
+                    }
+                }
+                if !err.is_empty() {
+                    let body = format!(
+                        "<html><body><h3>Pulse 授权失败</h3><p>{}</p></body></html>",
+                        html_escape(&err)
+                    );
+                    write_http(&mut stream, 200, "text/html; charset=utf-8", &body);
+                    return Err(format!("授权被拒绝: {err}"));
+                }
+                if code.is_empty() {
+                    write_http(
+                        &mut stream,
+                        400,
+                        "text/html; charset=utf-8",
+                        "<html><body><h3>缺少 code 参数</h3></body></html>",
+                    );
+                    continue;
+                }
+                if !got_state.is_empty() && got_state != state {
+                    write_http(
+                        &mut stream,
+                        400,
+                        "text/html; charset=utf-8",
+                        "<html><body><h3>state 不匹配</h3></body></html>",
+                    );
+                    return Err("state 不匹配（可能不是本次授权发起）".to_string());
+                }
+                let body = "<html><body><h3>Pulse 授权完成</h3><p>可以关闭此页面，回到 Pulse 继续。</p></body></html>";
+                write_http(&mut stream, 200, "text/html; charset=utf-8", body);
+                return Ok(code);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => return Err(format!("回调监听出错: {e}")),
+        }
+    }
+}
+
+fn auth_code_flow(args: &AuthCodeArgs) -> Result<String, String> {
+    let redir = args.redirect_uri.trim();
+    if redir.is_empty() {
+        return Err("Redirect URI 为空".to_string());
+    }
+    let rest = redir
+        .split("://")
+        .nth(1)
+        .ok_or_else(|| "Redirect URI 格式不对（要 http://127.0.0.1:端口/回调路径）".to_string())?;
+    let (hostport, path) = match rest.find('/') {
+        Some(i) => (&rest[..i], &rest[i..]),
+        None => (rest, "/"),
+    };
+    let path = path.split('?').next().unwrap_or("/").to_string();
+    let host = hostport.split(':').next().unwrap_or("127.0.0.1");
+    if host != "127.0.0.1" && host != "localhost" {
+        return Err("Redirect URI 只支持 127.0.0.1 / localhost（本地回调）".to_string());
+    }
+    let port: u16 = hostport
+        .split(':')
+        .nth(1)
+        .and_then(|p| p.parse().ok())
+        .ok_or_else(|| "Redirect URI 必须写成 http://127.0.0.1:端口/回调路径".to_string())?;
+    let listener = TcpListener::bind(("127.0.0.1", port))
+        .map_err(|e| format!("回调端口 {port} 绑定失败（可能被占用）: {e}"))?;
+    listener
+        .set_nonblocking(true)
+        .map_err(|e| format!("设置非阻塞失败: {e}"))?;
+
+    let state = md5_hex(&format!(
+        "{}{:?}",
+        port,
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+
+    let mut url = args.authorize_url.trim().to_string();
+    if url.is_empty() {
+        return Err("授权地址 (Auth URL) 为空".to_string());
+    }
+    if !url.contains("://") {
+        url = format!("https://{url}");
+    }
+    url.push(if url.contains('?') { '&' } else { '?' });
+    url.push_str(&format!("state={}", urlencode(&state)));
+
+    open_browser(&url)?;
+    let timeout = Duration::from_millis(args.timeout_ms.unwrap_or(180_000));
+    wait_for_code(listener, &path, &state, timeout)
+}
+
+#[tauri::command(async)]
+pub fn oauth2_auth_code(args: AuthCodeArgs) -> AuthCodeResult {
+    match auth_code_flow(&args) {
+        Ok(code) => AuthCodeResult {
+            ok: true,
+            code,
+            error: None,
+        },
+        Err(e) => AuthCodeResult {
+            ok: false,
+            code: String::new(),
+            error: Some(e),
+        },
+    }
+}
+
 #[cfg(test)]
 mod digest_tests {
     use super::*;
@@ -1039,5 +1302,117 @@ mod digest_tests {
         });
         handle.join().unwrap();
         assert!(res.ok && res.status == 401);
+    }
+}
+
+#[cfg(test)]
+mod oauth2_tests {
+    use super::*;
+
+    fn nonblock_listener() -> (TcpListener, u16) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        l.set_nonblocking(true).unwrap();
+        (l, port)
+    }
+
+    #[test]
+    fn wait_for_code_ignores_favicon_and_returns_code() {
+        let (listener, port) = nonblock_listener();
+        let t = std::thread::spawn(move || {
+            let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let _ = s.write_all(b"GET /favicon.ico HTTP/1.1\r\nHost: x\r\n\r\n");
+            let mut b = [0u8; 512];
+            let _ = s.read(&mut b);
+            let mut s2 = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let _ = s2.write_all(
+                b"GET /callback?code=CODE-123&state=st1 HTTP/1.1\r\nHost: x\r\n\r\n",
+            );
+            let mut b2 = [0u8; 2048];
+            let _ = s2.read(&mut b2);
+            String::from_utf8_lossy(&b2).to_string()
+        });
+        let code = wait_for_code(listener, "/callback", "st1", Duration::from_secs(5)).unwrap();
+        let resp = t.join().unwrap();
+        assert_eq!(code, "CODE-123");
+        assert!(resp.contains("200 OK"), "{resp}");
+        assert!(resp.contains("Pulse 授权完成"), "{resp}");
+    }
+
+    #[test]
+    fn wait_for_code_rejects_bad_state() {
+        let (listener, port) = nonblock_listener();
+        std::thread::spawn(move || {
+            let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let _ = s.write_all(b"GET /callback?code=C&state=WRONG HTTP/1.1\r\nHost: x\r\n\r\n");
+            let mut b = [0u8; 512];
+            let _ = s.read(&mut b);
+        });
+        let err = wait_for_code(listener, "/callback", "st1", Duration::from_secs(5)).unwrap_err();
+        assert!(err.contains("state 不匹配"), "{err}");
+    }
+
+    #[test]
+    fn wait_for_code_times_out() {
+        let (listener, _port) = nonblock_listener();
+        let err = wait_for_code(listener, "/callback", "s", Duration::from_millis(120)).unwrap_err();
+        assert!(err.contains("超时"), "{err}");
+    }
+
+    #[test]
+    fn authorization_code_grant_sends_code_and_parses_token() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let _ = sock.set_read_timeout(Some(Duration::from_millis(300)));
+            let mut req = String::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                match sock.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        req.push_str(&String::from_utf8_lossy(&buf[..n]));
+                        if let Some(pos) = req.find("\r\n\r\n") {
+                            let head = req[..pos].to_lowercase();
+                            let cl = head
+                                .lines()
+                                .find_map(|l| {
+                                    l.strip_prefix("content-length:")
+                                        .and_then(|v| v.trim().parse::<usize>().ok())
+                                })
+                                .unwrap_or(0);
+                            if req.len() >= pos + 4 + cl {
+                                break;
+                            }
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            let body = "{\"access_token\":\"AT-1\",\"token_type\":\"Bearer\",\"expires_in\":3600}";
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = sock.write_all(resp.as_bytes());
+            req
+        });
+        let tok = oauth2_token(OAuth2Args {
+            token_url: format!("http://{addr}/oauth/token"),
+            client_id: "cid".into(),
+            client_secret: "csec".into(),
+            scope: String::new(),
+            timeout_ms: Some(3000),
+            verify_tls: None,
+            grant_type: Some("authorization_code".into()),
+            code: Some("ABC+123".into()),
+            redirect_uri: Some("http://127.0.0.1:18365/callback".into()),
+        });
+        let req = handle.join().unwrap();
+        assert!(tok.ok, "{:?}", tok.error);
+        assert_eq!(tok.access_token, "AT-1");
+        assert_eq!(tok.expires_in, Some(3600));
+        assert!(req.contains("grant_type=authorization_code&code=ABC%2B123&redirect_uri=http%3A%2F%2F127.0.0.1%3A18365%2Fcallback&client_id=cid&client_secret=csec"), "{req}");
     }
 }

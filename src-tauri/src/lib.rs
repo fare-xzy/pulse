@@ -13,6 +13,7 @@ pub fn run() {
             store::store_save,
             store::data_file_path,
             http::oauth2_token,
+            http::oauth2_auth_code,
             mock::mock_start,
             mock::mock_stop,
             mock::mock_status,

@@ -87,6 +87,10 @@ export function oauth2Token(args) {
   return invoke('oauth2_token', { args });
 }
 
+export function oauth2AuthCode(args) {
+  return invoke('oauth2_auth_code', { args });
+}
+
 export function mockStart(port, routes) {
   return invoke('mock_start', { port, routes });
 }

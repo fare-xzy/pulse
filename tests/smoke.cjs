@@ -258,6 +258,21 @@ pm.test('返回 hello', () => pm.expect(pm.response.json().hello).to.equal('worl
   const preXml = d.querySelector('.resp-content .code');
   check('XML 响应按行缩进美化', preXml && preXml.textContent.split('\n').length >= 3 && preXml.textContent.includes('  <b>1</b>'));
 
+  // ---- OAuth2 授权码 UI ----
+  [...d.querySelectorAll('.sub-tabs .sub-tab')].find((b) => b.textContent.startsWith('Auth')).click();
+  await new Promise((r) => setTimeout(r, 20));
+  const authTypeSel = d.querySelector('select.auth-type');
+  authTypeSel.value = 'oauth2';
+  authTypeSel.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 20));
+  check('OAuth2 显示授权方式下拉', d.querySelectorAll('.auth-pane select').length === 2);
+  const modeSel = [...d.querySelectorAll('.auth-pane select')].find((x) => x.querySelector('option[value="authcode"]'));
+  modeSel.value = 'authcode';
+  modeSel.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 20));
+  check('授权码模式显示 Auth URL 输入', [...d.querySelectorAll('.auth-pane input')].some((i) => (i.placeholder || '').includes('/oauth/authorize')));
+  check('授权码模式有浏览器授权按钮', [...d.querySelectorAll('.auth-pane .btn')].some((b) => b.textContent.includes('浏览器授权')));
+
   check('toast-root 无残留报错', errors.length === 0);
   if (errors.length) console.log('ERRORS:', errors);
   console.log(failCount ? `FAILED ${failCount}` : 'ALL DONE');

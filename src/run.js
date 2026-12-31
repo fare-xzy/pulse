@@ -58,7 +58,7 @@ export async function buildRequest(draft, vars) {
     }
   } else if (auth.type === 'oauth2' && auth.oauth2) {
     const o = auth.oauth2;
-    if ((!o.accessToken || (o.expiresAt && o.expiresAt < Date.now() + 5000)) && o.tokenUrl) {
+    if (o.mode !== 'authcode' && (!o.accessToken || (o.expiresAt && o.expiresAt < Date.now() + 5000)) && o.tokenUrl) {
       try {
         const tok = await api.oauth2Token({
           tokenUrl: interpolate(o.tokenUrl || '', vars),

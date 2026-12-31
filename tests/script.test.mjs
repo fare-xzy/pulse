@@ -116,6 +116,13 @@ const { buildRequest: br1 } = await import('file:///Volumes/EiHei/work/idea/rust
 const dg = await br1({ method: 'GET', url: 'https://x.test/pr', headers: [], bodyMode: 'none', auth: { type: 'digest', username: 'u', password: 'p' } }, {});
 ok('Digest → built.digest 且不自加 Authorization', dg.digest && dg.digest.username === 'u' && dg.digest.password === 'p' && !dg.headers.some(([k]) => /authorization/i.test(k)));
 
+// ---- 6.6 OAuth2 授权码模式：buildRequest 不自动取 token ----
+const { buildRequest: br2 } = await import('file:///Volumes/EiHei/work/idea/rust/Pulse/src/run.js');
+const ac = await br2({ method: 'GET', url: 'https://x.test/a', headers: [], bodyMode: 'none', auth: { type: 'oauth2', oauth2: { mode: 'authcode', tokenUrl: '', clientId: '', clientSecret: '', accessToken: '', expiresAt: 0 } } }, {});
+ok('authcode 无 token 时不带 Authorization', ac && !ac.headers.some(([k]) => /authorization/i.test(k)));
+const ac2 = await br2({ method: 'GET', url: 'https://x.test/a', headers: [], bodyMode: 'none', auth: { type: 'oauth2', oauth2: { mode: 'authcode', tokenUrl: '', clientId: '', clientSecret: '', accessToken: 'AT-9', expiresAt: 0 } } }, {});
+ok('authcode 有 token 时带 Bearer', ac2 && ac2.headers.some(([k, v]) => /authorization/i.test(k) && v === 'Bearer AT-9'));
+
 // ---- 7. GraphQL 组装 + Postman graphql 往返 ----
 const { buildRequest } = await import('file:///Volumes/EiHei/work/idea/rust/Pulse/src/run.js');
 const gq = await buildRequest({ method: 'POST', url: 'https://x.test/graphql', headers: [], bodyMode: 'graphql', graphqlQuery: 'query { me { id } }', graphqlVariables: '{"a":1}' }, {});

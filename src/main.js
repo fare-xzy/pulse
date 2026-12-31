@@ -1148,44 +1148,83 @@ function renderAuthPane(tab) {
       h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '位置'), where),
     );
   } else if (a.type === 'oauth2') {
-    if (!a.oauth2) a.oauth2 = { tokenUrl: '', clientId: '', clientSecret: '', scope: '', accessToken: '', expiresAt: 0 };
+    if (!a.oauth2) a.oauth2 = { mode: 'client_credentials', tokenUrl: '', authUrl: '', clientId: '', clientSecret: '', scope: '', redirectUri: 'http://127.0.0.1:18365/callback', accessToken: '', expiresAt: 0 };
     const o = a.oauth2;
+    if (!o.mode) o.mode = 'client_credentials';
+    if (!o.redirectUri) o.redirectUri = 'http://127.0.0.1:18365/callback';
     const mk = (label, key, ph, type) => {
       const inp = h('input', { class: 'text-input', placeholder: ph, spellcheck: 'false', type: type || 'text', oninput: (e) => { o[key] = e.target.value; } });
       inp.value = o[key] || '';
       return h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, label), inp);
     };
+    const modeSel = h('select', { class: 'text-input' },
+      h('option', { value: 'client_credentials' }, '客户端凭证 (client_credentials)'),
+      h('option', { value: 'authcode' }, '授权码 (authorization_code)'));
+    modeSel.value = o.mode;
+    modeSel.addEventListener('change', () => { o.mode = modeSel.value; refreshSubtabs(tab); });
+
+    const vs = () => activeVars(tab.collectionId);
+    const tokenArgs = () => ({
+      tokenUrl: interpolate(o.tokenUrl || '', vs()),
+      clientId: interpolate(o.clientId || '', vs()),
+      clientSecret: interpolate(o.clientSecret || '', vs()),
+      scope: interpolate(o.scope || '', vs()),
+      timeoutMs: Number(db.settings.timeoutMs) || 60000,
+      verifyTls: db.settings.verifyTls !== false,
+    });
+    const applyTok = (tok) => {
+      if (tok && tok.ok && tok.accessToken) {
+        o.accessToken = tok.accessToken;
+        o.expiresAt = tok.expiresIn ? Date.now() + tok.expiresIn * 1000 : 0;
+        toast('已取到 Token');
+        refreshSubtabs(tab);
+        return true;
+      }
+      toast('取 Token 失败: ' + ((tok && tok.error) || '未知错误'), 'err');
+      return false;
+    };
+    const clearBtn = h('button', { class: 'btn btn-ghost', onclick: () => { o.accessToken = ''; o.expiresAt = 0; refreshSubtabs(tab); toast('已清空 Token'); } }, '清空 Token');
+
     const stateText = o.accessToken
-      ? '已有 Token' + (o.expiresAt ? '，到期时间 ' + new Date(o.expiresAt).toLocaleString() : '')
-      : '尚无 Token；发送请求时会自动先取 Token';
+      ? '已有 Token' + (o.expiresAt ? '，到期时间 ' + new Date(o.expiresAt).toLocaleString() : '') + '（发送请求时直接用它）'
+      : o.mode === 'authcode'
+        ? '尚无 Token：点「浏览器授权」走一遍授权码流程；发送请求不会自动授权'
+        : '尚无 Token；发送请求时会自动先取 Token';
+
     wrap.append(
+      h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '授权方式'), modeSel),
+      o.mode === 'authcode' ? mk('Auth URL', 'authUrl', 'https://auth.example.com/oauth/authorize') : null,
       mk('Token URL', 'tokenUrl', 'https://auth.example.com/oauth/token'),
       mk('Client ID', 'clientId', 'client_id'),
       mk('Client Secret', 'clientSecret', 'client_secret', 'password'),
       mk('Scope', 'scope', 'scope（可空）'),
-      h('div', { class: 'field-row' },
-        h('button', { class: 'btn', onclick: async () => {
-          const vs = activeVars(tab.collectionId);
-          const tok = await api.oauth2Token({
-            tokenUrl: interpolate(o.tokenUrl || '', vs),
-            clientId: interpolate(o.clientId || '', vs),
-            clientSecret: interpolate(o.clientSecret || '', vs),
-            scope: interpolate(o.scope || '', vs),
-            timeoutMs: Number(db.settings.timeoutMs) || 60000,
-            verifyTls: db.settings.verifyTls !== false,
-          });
-          if (tok.ok) {
-            o.accessToken = tok.accessToken;
-            o.expiresAt = tok.expiresIn ? Date.now() + tok.expiresIn * 1000 : 0;
-            toast('已取到 Token');
-            refreshSubtabs(tab);
-          } else {
-            toast('取 Token 失败: ' + (tok.error || ''), 'err');
-          }
-        } }, '立即获取 Token'),
-        h('button', { class: 'btn btn-ghost', onclick: () => { o.accessToken = ''; o.expiresAt = 0; refreshSubtabs(tab); toast('已清空 Token'); } }, '清空 Token'),
-      ),
+      o.mode === 'authcode' ? mk('Redirect URI', 'redirectUri', 'http://127.0.0.1:18365/callback') : null,
+      o.mode === 'authcode'
+        ? h('div', { class: 'field-row' },
+            h('button', { class: 'btn', onclick: async () => {
+              const v = vs();
+              const authUrl = interpolate(o.authUrl || '', v);
+              if (!authUrl) { toast('请先填 Auth URL', 'err'); return; }
+              const q = [
+                ['response_type', 'code'],
+                ['client_id', interpolate(o.clientId || '', v)],
+                ['redirect_uri', interpolate(o.redirectUri || '', v)],
+                o.scope ? ['scope', interpolate(o.scope, v)] : null,
+              ].filter(Boolean).map(([k, val]) => `${encodeURIComponent(k)}=${encodeURIComponent(val)}`).join('&');
+              const fullUrl = authUrl + (authUrl.includes('?') ? '&' : '?') + q;
+              const r = await api.oauth2AuthCode({ authorizeUrl: fullUrl, redirectUri: interpolate(o.redirectUri || '', v), timeoutMs: 180000 });
+              if (!r || !r.ok) { toast('授权失败: ' + ((r && r.error) || ''), 'err'); return; }
+              const tok = await api.oauth2Token({ ...tokenArgs(), grantType: 'authorization_code', code: r.code, redirectUri: interpolate(o.redirectUri || '', v) });
+              applyTok(tok);
+            } }, '浏览器授权…'),
+            clearBtn,
+          )
+        : h('div', { class: 'field-row' },
+            h('button', { class: 'btn', onclick: async () => { applyTok(await api.oauth2Token(tokenArgs())); } }, '立即获取 Token'),
+            clearBtn,
+          ),
       h('div', { class: 'hint' }, stateText),
+      o.mode === 'authcode' ? h('div', { class: 'hint' }, '授权码流程：用系统浏览器打开 Auth URL，Pulse 在 Redirect URI 的本地端口等回调；拿到 code 再用 Token URL 换 Token。Redirect URI 必须是 http://127.0.0.1:端口/路径，且已在 OAuth 应用里登记。') : null,
     );
   } else {
     wrap.append(h('div', { class: 'hint' }, '不添加认证头'));
