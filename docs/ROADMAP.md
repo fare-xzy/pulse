@@ -146,3 +146,4 @@
 - ✅ P3-6 部分: WebSocket —— Rust `ws.rs`（ws:// TcpStream / wss:// rustls(ring)+webpki-roots；握手 Sec-WebSocket-Accept 校验；masked 发送帧 / 解析帧含 126/127 长度；ping→pong；读线程 + 事件队列）；命令 ws_connect/ws_send/ws_poll/ws_close；前端顶栏「WS」弹窗（URL、握手头、连接/断开、消息收发 transcript、200ms 轮询、关窗自动断开）；Rust 3 条单测（回显往返、坏 URL、帧解析半包）
 - ✅ 历史记录：搜索（URL/方法）+ 单条删除
 - ✅ 版本 0.2.0：补齐 CHANGELOG.md、README 功能清单、打包发布
+- ✅ 打包发布：`cargo tauri build` 出 Pulse.app + `dist/Pulse_0.2.0_aarch64.dmg`（release: lto+opt-s，离线构建）
