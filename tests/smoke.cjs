@@ -299,6 +299,32 @@ pm.test('返回 hello', () => pm.expect(pm.response.json().hello).to.equal('worl
   check('WS 发送按钮初始禁用', [...d.querySelectorAll('.ws-modal .btn')].find((b) => b.textContent === '发送').disabled === true);
   d.querySelector('.modal-head .icon-btn').click();
 
+  // ---- 历史搜索 + 删除 ----
+  d.querySelectorAll('.side-tab')[1].click();
+  await new Promise((r) => setTimeout(r, 20));
+  const histAll = d.querySelectorAll('.hist-item').length;
+  check('历史列表有记录', histAll > 0);
+  const hs = d.querySelector('.side-search');
+  hs.value = 'users';
+  hs.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 20));
+  const histUsers = d.querySelectorAll('.hist-item').length;
+  check('历史搜索 users 命中全部(示例里历史都是同一个 URL)', histUsers === histAll && histUsers > 0);
+  const hs2 = d.querySelector('.side-search');
+  hs2.value = 'zzz-nomatch';
+  hs2.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 20));
+  check('历史搜索无结果提示', d.querySelectorAll('.hist-item').length === 0 && d.body.textContent.includes('没有匹配的历史记录'));
+  const hs3 = d.querySelector('.side-search');
+  hs3.value = '';
+  hs3.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 20));
+  check('清空历史搜索恢复', d.querySelectorAll('.hist-item').length === histAll);
+  d.querySelector('.hist-item .hist-del').click();
+  await new Promise((r) => setTimeout(r, 20));
+  check('删除一条历史', d.querySelectorAll('.hist-item').length === histAll - 1);
+  d.querySelectorAll('.side-tab')[0].click();
+
   check('toast-root 无残留报错', errors.length === 0);
   if (errors.length) console.log('ERRORS:', errors);
   console.log(failCount ? `FAILED ${failCount}` : 'ALL DONE');

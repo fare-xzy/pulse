@@ -4,13 +4,14 @@
 
 ## 功能
 
-- 请求：GET / POST / PUT / PATCH / DELETE / HEAD / OPTIONS，URL 查询参数自动同步，Headers 表，Body（JSON / 纯文本 / urlencoded 表单），Auth（Bearer / Basic）
-- 响应：状态码 / 耗时 / 大小 / Content-Type，JSON 自动美化 + 高亮，响应头，Cookies，二进制十六进制预览
-- 集合：把请求存进分组，左栏树形展示，点开即用
-- 历史：自动记录最近 300 次请求，点一下回填
-- 环境变量：`{{变量名}}` 在 URL / Header / Body 自动替换，多环境切换
-- 多标签页（⌘T 新建，⌘↵ 发送，⌘S 保存）
-- 设置：超时、跟随重定向、HTTPS 证书校验开关（自签名 / 内网站点）
+- 请求：任意 HTTP 方法、URL/Params 同步、Headers（表格/批量）、Body（JSON / GraphQL / 文本 / urlencoded / multipart 含文件 / 二进制）、Auth（继承集合、Bearer、Basic、Digest、API Key、OAuth2 客户端凭证与授权码）
+- 脚本与断言：请求前脚本 + 测试脚本（`pm.*` / `pm.expect` / `pm.test` / `pm.response` / `pm.sendRequest`，支持 async/await），集合/文件夹级脚本继承
+- Collection Runner：迭代、并发、间隔、CSV/JSON 数据驱动、遇失败停止、历史对比、JUnit/JSON/HTML 报告
+- 集合树：多层文件夹、拖拽排序、搜索、导入 Postman v2.1 / OpenAPI / HAR / cURL / .env、导出 Postman / Markdown / HTML 文档
+- 变量：全局/集合/环境 + 动态变量；Cookie Jar；Mock Server；WebSocket 客户端；定时监控；代码生成；CLI
+- 设置：超时、重定向、TLS 校验、代理、mTLS 客户端证书、自定义 CA
+
+完整清单见 [CHANGELOG.md](CHANGELOG.md)，规划见 [docs/ROADMAP.md](docs/ROADMAP.md)。
 
 ## CLI / CI
 

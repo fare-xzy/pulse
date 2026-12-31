@@ -489,3 +489,7 @@ mark { background: #ffe58f; color: #111; border-radius: 2px; padding: 0 1px; }
 .ws-out .ws-text { color: var(--accent); }
 .ws-in .ws-text { color: var(--green); }
 .ws-sys .ws-text { color: var(--muted); }
+
+/* 历史记录删除按钮 */
+.hist-item:hover .hist-del { opacity: 1; }
+.hist-del { opacity: 0; }

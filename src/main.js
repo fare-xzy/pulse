@@ -36,6 +36,7 @@ const state = {
   sidebarTab: 'collections',
   expanded: new Set(),
   sideQuery: '',
+  histQuery: '',
 };
 
 // ---------------------------------------------------------------- 工具
@@ -323,8 +324,21 @@ function renderItemList(root, col, items, depth) {
 }
 
 function renderHistory(root) {
-  if (!db.history.length) root.append(h('div', { class: 'empty-hint' }, '还没有请求记录。'));
-  for (const it of db.history) {
+  const searchIn = h('input', { class: 'side-search', placeholder: '搜索历史（URL / 方法）…', spellcheck: 'false' });
+  searchIn.value = state.histQuery || '';
+  searchIn.addEventListener('input', () => {
+    state.histQuery = searchIn.value;
+    state.sidebarFocusSearch = true;
+    renderSidebar();
+  });
+  root.append(searchIn);
+
+  const q = (state.histQuery || '').trim().toLowerCase();
+  const list = (db.history || []).filter((it) => !q || `${it.method} ${it.url}`.toLowerCase().includes(q));
+  if (!list.length) {
+    root.append(h('div', { class: 'empty-hint' }, q ? '没有匹配的历史记录' : '还没有请求记录。'));
+  }
+  for (const it of list) {
     const cls = !it.ok ? 'err' : it.status < 300 ? 'ok' : it.status < 400 ? 'warn' : 'err';
     root.append(
       h('div', { class: 'hist-item', title: it.url, onclick: () => openFromHistory(it) },
@@ -336,12 +350,16 @@ function renderHistory(root) {
             h('span', {}, ` · ${it.durationMs || 0} ms · ${fmtTime(it.ts)}`),
           ),
         ),
+        h('button', { class: 'icon-btn hist-del', title: '删除这条历史', onclick: (e) => {
+          e.stopPropagation();
+          db.history = db.history.filter((x) => x.id !== it.id);
+          scheduleSave();
+          renderSidebar();
+        } }, '✕'),
       ),
     );
   }
-  if (db.history.length) {
-    root.append(h('button', { class: 'btn btn-ghost side-add', onclick: clearHistory }, '清空历史'));
-  }
+  if (db.history.length) root.append(h('button', { class: 'btn btn-ghost side-add', onclick: clearHistory }, '清空历史'));
 }
 
 function createCollection() {
