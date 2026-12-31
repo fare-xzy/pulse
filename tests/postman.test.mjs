@@ -1,4 +1,4 @@
-import { fromPostman, toPostman } from 'file:///Volumes/EiHei/work/idea/rust/Pulse/src/postman.js';
+import { fromPostman, toPostman } from '../src/postman.js';
 
 const sample = {
   info: { name: '用户服务', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json' },

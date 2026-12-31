@@ -33,7 +33,6 @@ export function escapeHtml(s) {
     .replace(/"/g, '&quot;');
 }
 
-let toastTimer = null;
 export function toast(msg, kind = '') {
   const root = document.getElementById('toast-root');
   if (!root) return;
@@ -41,10 +40,11 @@ export function toast(msg, kind = '') {
   el.className = 'toast' + (kind ? ' toast-' + kind : '');
   el.textContent = msg;
   root.append(el);
+  // 每条 toast 自己的计时器（共用计时器会让前一条永远挂着）；同屏最多留 3 条
+  while (root.children.length > 3) root.firstChild.remove();
   // 强制回流启动动画
   requestAnimationFrame(() => el.classList.add('show'));
-  if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
+  setTimeout(() => {
     el.classList.remove('show');
     setTimeout(() => el.remove(), 280);
   }, 1800);

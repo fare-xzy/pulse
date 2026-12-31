@@ -1,6 +1,14 @@
 // Pulse 前端 jsdom 冒烟：验证 init 渲染、发送请求、响应渲染、保存到集合
 const path = require('path');
-const { JSDOM } = require('/Volumes/EiHei/work/idea/rust/Tool Box/node_modules/jsdom');
+const { pathToFileURL } = require('url');
+const srcUrl = (f) => pathToFileURL(path.join(__dirname, '..', 'src', f)).href;
+let JSDOM;
+try {
+  ({ JSDOM } = require('jsdom'));
+} catch {
+  // 本机没 npm install 时借用 Tool Box 的 jsdom
+  ({ JSDOM } = require('/Volumes/EiHei/work/idea/rust/Tool Box/node_modules/jsdom'));
+}
 
 const dom = new JSDOM(`<!doctype html><html><body>
   <div id="app"></div><div id="modal-root"></div><div id="toast-root"></div>
@@ -45,7 +53,7 @@ const origErr = console.error;
 console.error = (...a) => { errors.push(a.join(' ')); origErr(...a); };
 
 (async () => {
-  await import('file:///Volumes/EiHei/work/idea/rust/Pulse/src/main.js');
+  await import(srcUrl('main.js'));
   await new Promise((r) => setTimeout(r, 120));
   const d = document;
   let failCount = 0;
@@ -121,7 +129,7 @@ console.error = (...a) => { errors.push(a.join(' ')); origErr(...a); };
   check('导入后环境多了 1 个', document.querySelectorAll('.env-select option, select.env-select option').length >= 2);
 
   // ---- 新增能力验证：变量作用域 / 动态变量 / cookie jar / auth & body 选项 ----
-  const store = await import('file:///Volumes/EiHei/work/idea/rust/Pulse/src/store.js');
+  const store = await import(srcUrl('store.js'));
   store.db.globals.push({ key: 'gvar', value: 'G', enabled: true });
   const vars = store.activeVars(null);
   check('全局变量参与解析', vars.gvar === 'G');
@@ -229,7 +237,7 @@ pm.test('返回 hello', () => pm.expect(pm.response.json().hello).to.equal('worl
   fire(folder, 'drop');
   check('拖拽后触发重绘', true);
   await new Promise((r) => setTimeout(r, 30));
-  const store2 = await import('file:///Volumes/EiHei/work/idea/rust/Pulse/src/store.js');
+  const store2 = await import(srcUrl('store.js'));
   const impCol = store2.db.collections.find((c) => c.name === '导入测试');
   check('拖拽后 健康检查 进入文件夹', impCol && impCol.items.length === 1 && impCol.items[0].items.length === 2 && impCol.items[0].items.some((x) => x.name === '健康检查'));
   check('拖拽后 DOM 里嵌套显示', d.querySelectorAll('.req-item').length === 5);

@@ -1,0 +1,19 @@
+{
+  "name": "pulse",
+  "version": "0.0.1",
+  "private": true,
+  "description": "脉搏 Pulse — 本地优先的接口调试 / 接口测试桌面工具（Tauri 2 + 原生 JS）",
+  "license": "MIT",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "test": "node tests/smoke.cjs && node tests/script.test.mjs && node tests/codegen.test.mjs && node tests/import.test.mjs && node tests/postman.test.mjs && node tests/load.test.mjs && node tests/cli.test.mjs",
+    "test:smoke": "node tests/smoke.cjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2",
+    "jsdom": "^24.1.0"
+  },
+  "type": "module"
+}

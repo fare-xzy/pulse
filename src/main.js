@@ -221,7 +221,7 @@ function renderStatusbar() {
   if (tab && tab.response && !tab.sending) {
     items.push(h('span', { class: 'sb-item' }, `上次响应 ${tab.response.ok ? tab.response.status : '失败'} · ${tab.response.durationMs || 0} ms`));
   }
-  items.push(h('span', { class: 'sb-item' }, 'v0.2.0'));
+  items.push(h('span', { class: 'sb-item' }, 'v0.0.1'));
   els.statusbar.append(...items);
 }
 

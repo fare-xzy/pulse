@@ -1,4 +1,4 @@
-import { percentile, summarizeLoad, buildLoadHtmlReport } from 'file:///Volumes/EiHei/work/idea/rust/Pulse/src/loadtest.js';
+import { percentile, summarizeLoad, buildLoadHtmlReport } from '../src/loadtest.js';
 let fails = 0;
 const ok = (n, c) => { console.log((c ? 'PASS ' : 'FAIL ') + n); if (!c) fails++; };
 

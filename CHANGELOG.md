@@ -1,6 +1,6 @@
 # 更新日志
 
-## 0.2.0
+## 0.0.1（首个公开版本）
 
 ### 请求
 - GET / POST / PUT / PATCH / DELETE / HEAD / OPTIONS，URL 与查询参数双向同步
@@ -34,7 +34,3 @@
 - 代码生成：cURL / JavaScript fetch / Python requests / Java 11 / Go
 - CLI：`node cli/pulse-run.mjs <pulse-data.json> --collection 名称 [--junit x.xml]`，退出码可接 CI
 - 界面跟随系统深 / 浅色
-
-## 0.1.0
-
-- 首个版本：请求发送、响应查看、集合、历史、环境变量

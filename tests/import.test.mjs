@@ -1,4 +1,4 @@
-import { fromOpenApi, fromHar, parseCurl } from 'file:///Volumes/EiHei/work/idea/rust/Pulse/src/importers.js';
+import { fromOpenApi, fromHar, parseCurl } from '../src/importers.js';
 let fails = 0; const ok = (n, c) => { console.log((c ? 'PASS ' : 'FAIL ') + n); if (!c) fails++; };
 
 // OpenAPI

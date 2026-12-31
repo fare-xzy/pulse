@@ -1,6 +1,6 @@
-import { createScriptRuntime } from 'file:///Volumes/EiHei/work/idea/rust/Pulse/src/scripts.js';
-import { parseCsv, parseDataFile, flattenRequests, buildJUnit, buildHtmlReport } from 'file:///Volumes/EiHei/work/idea/rust/Pulse/src/runner.js';
-import { db } from 'file:///Volumes/EiHei/work/idea/rust/Pulse/src/store.js';
+import { createScriptRuntime } from '../src/scripts.js';
+import { parseCsv, parseDataFile, flattenRequests, buildJUnit, buildHtmlReport } from '../src/runner.js';
+import { db } from '../src/store.js';
 
 let fails = 0;
 const ok = (name, cond) => { console.log((cond ? 'PASS ' : 'FAIL ') + name); if (!cond) fails++; };
@@ -102,7 +102,7 @@ const html = buildHtmlReport(results2, summary, '报告');
 ok('HTML 报告', html.includes('<table>') && html.includes('A') && html.includes('期望 500 等于 200') && html.includes('✗'));
 
 // ---- 6. 集合级 auth 继承 ----
-const { runOne } = await import('file:///Volumes/EiHei/work/idea/rust/Pulse/src/run.js');
+const { runOne } = await import('../src/run.js');
 db.collections.push({ id: 'cAuth', name: 'authcol', items: [], auth: { type: 'bearer', token: 'COLL-TOKEN' } });
 const mkDraft = (auth) => ({ kind: 'request', id: 'r-inh', name: 'inherit', method: 'GET', url: 'https://x.test/a', headers: [], auth });
 const out1 = await runOne({ draft: mkDraft({ type: 'inherit' }), collectionId: 'cAuth', localVars: {} });
@@ -112,19 +112,19 @@ ok('auth none → 不带 Authorization', out2.built && !out2.built.headers.some(
 const out3 = await runOne({ draft: mkDraft({ type: 'inherit' }), collectionId: null, localVars: {} });
 ok('无集合时 inherit = none', out3.built && !out3.built.headers.some(([k]) => /authorization/i.test(k)));
 // ---- 6.5 Digest：只传账密给后端，不直接加 Authorization ----
-const { buildRequest: br1 } = await import('file:///Volumes/EiHei/work/idea/rust/Pulse/src/run.js');
+const { buildRequest: br1 } = await import('../src/run.js');
 const dg = await br1({ method: 'GET', url: 'https://x.test/pr', headers: [], bodyMode: 'none', auth: { type: 'digest', username: 'u', password: 'p' } }, {});
 ok('Digest → built.digest 且不自加 Authorization', dg.digest && dg.digest.username === 'u' && dg.digest.password === 'p' && !dg.headers.some(([k]) => /authorization/i.test(k)));
 
 // ---- 6.6 OAuth2 授权码模式：buildRequest 不自动取 token ----
-const { buildRequest: br2 } = await import('file:///Volumes/EiHei/work/idea/rust/Pulse/src/run.js');
+const { buildRequest: br2 } = await import('../src/run.js');
 const ac = await br2({ method: 'GET', url: 'https://x.test/a', headers: [], bodyMode: 'none', auth: { type: 'oauth2', oauth2: { mode: 'authcode', tokenUrl: '', clientId: '', clientSecret: '', accessToken: '', expiresAt: 0 } } }, {});
 ok('authcode 无 token 时不带 Authorization', ac && !ac.headers.some(([k]) => /authorization/i.test(k)));
 const ac2 = await br2({ method: 'GET', url: 'https://x.test/a', headers: [], bodyMode: 'none', auth: { type: 'oauth2', oauth2: { mode: 'authcode', tokenUrl: '', clientId: '', clientSecret: '', accessToken: 'AT-9', expiresAt: 0 } } }, {});
 ok('authcode 有 token 时带 Bearer', ac2 && ac2.headers.some(([k, v]) => /authorization/i.test(k) && v === 'Bearer AT-9'));
 
 // ---- 7. GraphQL 组装 + Postman graphql 往返 ----
-const { buildRequest } = await import('file:///Volumes/EiHei/work/idea/rust/Pulse/src/run.js');
+const { buildRequest } = await import('../src/run.js');
 const gq = await buildRequest({ method: 'POST', url: 'https://x.test/graphql', headers: [], bodyMode: 'graphql', graphqlQuery: 'query { me { id } }', graphqlVariables: '{"a":1}' }, {});
 const gqBody = JSON.parse(gq.body);
 ok('GraphQL body 含 query + variables', gqBody.query === 'query { me { id } }' && gqBody.variables.a === 1);
@@ -132,7 +132,7 @@ ok('GraphQL 自动带 JSON Content-Type', gq.headers.some(([k, v]) => /content-t
 let gqErr = null;
 try { await buildRequest({ method: 'POST', url: 'https://x.test/graphql', headers: [], bodyMode: 'graphql', graphqlQuery: 'q', graphqlVariables: '{bad' }, {}); } catch (e) { gqErr = e; }
 ok('GraphQL Variables 非法 JSON 报错', gqErr && /GraphQL Variables/.test(gqErr.message));
-const { fromPostman: fp, toPostman: tp } = await import('file:///Volumes/EiHei/work/idea/rust/Pulse/src/postman.js');
+const { fromPostman: fp, toPostman: tp } = await import('../src/postman.js');
 const parsedGql = fp({ info: { name: 'g' }, item: [{ name: 'gql', request: { method: 'POST', url: 'https://x/graphql', body: { mode: 'graphql', graphql: { query: 'query { a }', variables: '{"id":1}' } } } }] });
 ok('Postman graphql → bodyMode graphql', parsedGql.items[0].bodyMode === 'graphql' && parsedGql.items[0].graphqlQuery === 'query { a }' && parsedGql.items[0].graphqlVariables === '{"id":1}');
 const expGql = tp({ id: 'c', name: 'g', items: parsedGql.items });
@@ -144,7 +144,7 @@ const out4 = await runOne({ draft: mkDraft({ type: 'inherit' }), collectionId: '
 ok('集合 auth=none 时 inherit 不带 Authorization', out4.built && !out4.built.headers.some(([k]) => /authorization/i.test(k)));
 
 // ---- 8. 集合文档导出 ----
-const { toMarkdown, toHtmlDoc } = await import('file:///Volumes/EiHei/work/idea/rust/Pulse/src/docs.js');
+const { toMarkdown, toHtmlDoc } = await import('../src/docs.js');
 const docCol = {
   name: '订单', description: '订单接口',
   variables: [{ key: 'base', value: 'https://x', enabled: true }],

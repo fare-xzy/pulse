@@ -1,4 +1,4 @@
-import { toCurl, toFetch, toPython, toJava, toGo } from 'file:///Volumes/EiHei/work/idea/rust/Pulse/src/codegen.js';
+import { toCurl, toFetch, toPython, toJava, toGo } from '../src/codegen.js';
 const req = { method: 'POST', url: "https://api.x.com/login?next=1", headers: [['Content-Type', 'application/json'], ['Authorization', 'Bearer T'], ['X-Empty', '']], body: '{"name":"a\'b"}' };
 let fails = 0; const ok = (n, c) => { console.log((c ? 'PASS ' : 'FAIL ') + n); if (!c) fails++; };
 const c = toCurl(req);
