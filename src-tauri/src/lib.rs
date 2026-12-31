@@ -1,6 +1,7 @@
 mod http;
 mod mock;
 mod store;
+mod ws;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -17,6 +18,10 @@ pub fn run() {
             mock::mock_start,
             mock::mock_stop,
             mock::mock_status,
+            ws::ws_connect,
+            ws::ws_send,
+            ws::ws_poll,
+            ws::ws_close,
             store::read_text_file,
             store::write_text_file,
         ])

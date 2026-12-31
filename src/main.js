@@ -101,6 +101,7 @@ function buildShell() {
     ),
     h('div', { class: 'topbar-spacer' }),
     els.envSelect,
+    h('button', { class: 'btn btn-ghost', onclick: openWsModal, title: 'WebSocket 客户端' }, 'WS'),
     h('button', { class: 'btn btn-ghost', onclick: openEnvModal, title: '管理环境变量' }, '环境变量'),
     h('button', { class: 'btn btn-ghost', onclick: openSettingsModal, title: '设置' }, '设置'),
   );
@@ -1697,6 +1698,129 @@ function openSaveModal(tab) {
   setTimeout(() => nameInput.focus(), 30);
 }
 
+// ---------------------------------------------------------------- WebSocket 客户端
+
+function openWsModal() {
+  const id = 'ws-' + uid();
+  let connected = false;
+  let pollTimer = null;
+
+  const urlIn = h('input', { class: 'text-input', placeholder: 'ws://127.0.0.1:8080/ws 或 wss://…', spellcheck: 'false' });
+  urlIn.value = 'ws://127.0.0.1:8080/ws';
+  const headersTa = h('textarea', { class: 'body-textarea script-ta', spellcheck: 'false', placeholder: '握手请求头（每行 Key: Value，可空）' });
+  const statusEl = h('div', { class: 'ws-status hint' }, '未连接');
+  const logEl = h('div', { class: 'ws-log' });
+  const msgIn = h('input', { class: 'text-input', placeholder: '要发送的消息（文本）', spellcheck: 'false' });
+  const sendBtn = h('button', { class: 'btn', disabled: true, onclick: sendNow }, '发送');
+  const connectBtn = h('button', { class: 'btn btn-primary', onclick: connectNow }, '连接');
+
+  const appendLog = (dir, text) => {
+    logEl.append(h('div', { class: 'ws-line ws-' + dir },
+      h('span', { class: 'ws-dir' }, dir === 'out' ? '→' : dir === 'in' ? '←' : '·'),
+      h('span', { class: 'ws-text' }, text),
+    ));
+    logEl.scrollTop = logEl.scrollHeight;
+  };
+
+  const stopPolling = () => {
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  };
+
+  const setConnected = (v) => {
+    connected = v;
+    sendBtn.disabled = !v;
+    connectBtn.textContent = v ? '断开' : '连接';
+  };
+
+  const startPolling = () => {
+    stopPolling();
+    pollTimer = setInterval(async () => {
+      try {
+        const r = await api.wsPoll(id);
+        for (const ev of r.events || []) {
+          if (ev.kind === 'text') appendLog('in', ev.text);
+          else if (ev.kind === 'binary') appendLog('in', '[binary base64] ' + ev.text);
+          else appendLog('sys', ev.text);
+        }
+        if (r.closed) {
+          stopPolling();
+          setConnected(false);
+          statusEl.textContent = '已断开';
+        }
+      } catch { /* ignore */ }
+    }, 200);
+  };
+
+  async function sendNow() {
+    if (!connected) return;
+    const text = msgIn.value;
+    try {
+      await api.wsSend(id, text);
+      appendLog('out', text);
+      msgIn.value = '';
+    } catch (e) {
+      toast('发送失败: ' + (e && e.message ? e.message : e), 'err');
+    }
+  }
+
+  async function connectNow() {
+    if (connected) {
+      try { await api.wsClose(id); } catch { /* ignore */ }
+      stopPolling();
+      setConnected(false);
+      statusEl.textContent = '已断开';
+      appendLog('sys', '已断开连接');
+      return;
+    }
+    const url = urlIn.value.trim();
+    if (!url) { toast('请填写 WebSocket URL', 'err'); return; }
+    const headers = [];
+    for (const line of headersTa.value.split(/\r?\n/)) {
+      const t = line.trim();
+      if (!t || t.startsWith('#')) continue;
+      const i = t.indexOf(':');
+      if (i <= 0) continue;
+      headers.push([t.slice(0, i).trim(), t.slice(i + 1).trim()]);
+    }
+    connectBtn.disabled = true;
+    statusEl.textContent = '连接中…';
+    try {
+      const r = await api.wsConnect({ id, url, headers });
+      if (!r || !r.ok) {
+        statusEl.textContent = '连接失败';
+        appendLog('sys', '连接失败: ' + ((r && r.error) || ''));
+        toast('WebSocket 连接失败: ' + ((r && r.error) || ''), 'err');
+        return;
+      }
+      setConnected(true);
+      statusEl.textContent = '已连接 ' + url;
+      startPolling();
+    } catch (e) {
+      statusEl.textContent = '连接失败';
+      toast('WebSocket 连接失败: ' + (e && e.message ? e.message : e), 'err');
+    } finally {
+      connectBtn.disabled = false;
+    }
+  }
+
+  msgIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendNow(); });
+
+  state.wsModalCleanup = () => {
+    stopPolling();
+    if (connected) api.wsClose(id).catch(() => {});
+  };
+
+  const content = h('div', { class: 'form-col ws-modal' },
+    h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, 'URL'), urlIn),
+    h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, 'Headers'), headersTa),
+    h('div', { class: 'field-row' }, connectBtn, statusEl),
+    logEl,
+    h('div', { class: 'field-row' }, msgIn, sendBtn),
+    h('div', { class: 'hint' }, '最小可用 WebSocket 客户端：支持 ws:// 与 wss://、文本消息、ping→自动 pong、接收二进制（显示 base64）；不处理分片与压缩扩展。关闭本窗口会自动断开。'),
+  );
+  openModal('WebSocket', content, { width: 720 });
+}
+
 // ---------------------------------------------------------------- 集合设置（名称/描述/集合级脚本）
 
 function openCollectionSettingsModal(col) {
@@ -2358,6 +2482,10 @@ export function closeModal() {
   if (root) root.innerHTML = '';
   document.removeEventListener('keydown', escClose);
   state.monitorModalRefresh = null;
+  if (state.wsModalCleanup) {
+    try { state.wsModalCleanup(); } catch { /* ignore */ }
+    state.wsModalCleanup = null;
+  }
 }
 
 // ---------------------------------------------------------------- 快捷键 & 启动

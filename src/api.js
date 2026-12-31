@@ -91,6 +91,19 @@ export function oauth2AuthCode(args) {
   return invoke('oauth2_auth_code', { args });
 }
 
+export function wsConnect(args) {
+  return invoke('ws_connect', { args });
+}
+export function wsSend(id, text) {
+  return invoke('ws_send', { id, text });
+}
+export function wsPoll(id) {
+  return invoke('ws_poll', { id });
+}
+export function wsClose(id) {
+  return invoke('ws_close', { id });
+}
+
 export function mockStart(port, routes) {
   return invoke('mock_start', { port, routes });
 }

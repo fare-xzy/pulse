@@ -88,7 +88,7 @@
 | 3 | 🟡 定时 Monitor：✅ 应用内定时跑集合（间隔分钟、启停、立即运行、最近结果）/ 通知·Webhook ⬜ | | M |
 | 4 | 🟡 更多导入：✅ OpenAPI 3 / Swagger、✅ HAR、✅ cURL、✅ .env ／ Insomnia ⬜ | | M |
 | 5 | 🟡 简化版 Flows（脚本存变量已可做请求链）✅ ／ GraphQL ✅（bodyMode graphql：Query + Variables，自动包 JSON POST，Postman 往返） ／ 可视化编排 ⬜ | | M/L |
-| 6 | 多协议：WebSocket / gRPC | | L |
+| 6 | 🟡 多协议：✅ WebSocket（ws/wss，手写 RFC6455：握手、文本/二进制帧、ping→pong、close）／ gRPC ⬜（需 HTTP/2 + protobuf 依赖） | | L |
 
 ### P4 — 智能 / 可选
 - AI 生成请求/断言/文档（接 LLM）、MCP 暴露、压测（虚拟用户）、API 文档站生成
@@ -143,3 +143,4 @@
 - ✅ P1-6 mTLS + 自定义 CA：设置里三行（客户端证书/客户端私钥/自定义 CA 的 PEM 路径，文件对话框选）→ run.js 带 clientCert/clientKey/caCert → Rust `ureq::tls::{Certificate,PrivateKey,ClientCert,RootCerts}` 装配 TlsConfig；文件缺失/解析失败直接返回明确错误；Rust 2 条单测；CLI 对这些字段与 proxy 明确报不支持。
 - ✅ Runner 增强：并发数（Promise 池，1~50）+ 运行历史对比（db.runHistory，新增失败/已修复/仍失败 + 失败用例名）
 - ✅ 集合文档导出：`src/docs.js` toMarkdown / toHtmlDoc（文件夹/请求/参数/头/Body/GraphQL/认证/脚本/示例），导出弹窗两个按钮（.md / .html）
+- ✅ P3-6 部分: WebSocket —— Rust `ws.rs`（ws:// TcpStream / wss:// rustls(ring)+webpki-roots；握手 Sec-WebSocket-Accept 校验；masked 发送帧 / 解析帧含 126/127 长度；ping→pong；读线程 + 事件队列）；命令 ws_connect/ws_send/ws_poll/ws_close；前端顶栏「WS」弹窗（URL、握手头、连接/断开、消息收发 transcript、200ms 轮询、关窗自动断开）；Rust 3 条单测（回显往返、坏 URL、帧解析半包）

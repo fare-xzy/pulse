@@ -290,6 +290,15 @@ pm.test('返回 hello', () => pm.expect(pm.response.json().hello).to.equal('worl
   check('第二次运行显示对比上次', ((d.querySelector('.runner-diff') || {}).textContent || '').includes('对比上次'));
   d.querySelector('.modal-head .icon-btn').click();
 
+  // ---- WebSocket 弹窗 ----
+  const wsBtn = [...d.querySelectorAll('.topbar .btn')].find((b) => b.textContent === 'WS');
+  check('顶栏有 WS 按钮', !!wsBtn);
+  wsBtn.click();
+  await new Promise((r) => setTimeout(r, 30));
+  check('WS 弹窗有 URL 输入/连接/发送', !!d.querySelector('.ws-modal input') && [...d.querySelectorAll('.ws-modal .btn')].some((b) => b.textContent === '连接') && [...d.querySelectorAll('.ws-modal .btn')].some((b) => b.textContent === '发送'));
+  check('WS 发送按钮初始禁用', [...d.querySelectorAll('.ws-modal .btn')].find((b) => b.textContent === '发送').disabled === true);
+  d.querySelector('.modal-head .icon-btn').click();
+
   check('toast-root 无残留报错', errors.length === 0);
   if (errors.length) console.log('ERRORS:', errors);
   console.log(failCount ? `FAILED ${failCount}` : 'ALL DONE');
