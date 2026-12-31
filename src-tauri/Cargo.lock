@@ -2447,7 +2447,7 @@ dependencies = [
 name = "pulse"
 version = "0.0.1"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "md5",
  "rustls",
  "serde",
