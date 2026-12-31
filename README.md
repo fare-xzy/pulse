@@ -58,7 +58,8 @@ Tauri 2 · Rust · 原生 JavaScript · 无框架无构建 · 数据全在一个
 
 | 平台 | 产物 |
 | --- | --- |
-| macOS（Apple Silicon / Intel） | `Pulse_<版本>_aarch64.dmg` / `Pulse_<版本>_x64.dmg` |
+| macOS Apple Silicon（M 系列） | `Pulse_<版本>_aarch64.dmg` |
+| macOS Intel | `Pulse_<版本>_x64.dmg` |
 | Windows | `Pulse_<版本>_x64-setup.exe` / `.msi` |
 | Linux | `.deb` / `.AppImage` |
 

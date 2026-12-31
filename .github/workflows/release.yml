@@ -16,10 +16,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # 一次出 universal 包（aarch64 + x86_64 合一），Apple Silicon 与 Intel 通用
+          # macOS 拆成两个包：Apple Silicon（aarch64）和 Intel（x64）各一个 dmg
           - platform: macos-latest
-            args: --target universal-apple-darwin
-            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+            args: --target aarch64-apple-darwin
+            rust-targets: aarch64-apple-darwin
+          - platform: macos-latest
+            args: --target x86_64-apple-darwin
+            rust-targets: x86_64-apple-darwin
           - platform: ubuntu-22.04
             args: ""
             rust-targets: ""
