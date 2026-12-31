@@ -121,6 +121,8 @@ fn handle_conn(mut stream: TcpStream, routes: Arc<Vec<MockRoute>>, verbose: bool
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut buf: Vec<u8> = Vec::new();
     let mut tmp = [0u8; 4096];
+    // 头没收全时遇到 EINTR / 读超时（CI 上会偶发）要接着读，不能拿半截请求去匹配路由
+    let deadline = std::time::Instant::now() + Duration::from_secs(4);
     loop {
         match stream.read(&mut tmp) {
             Ok(0) => break,
@@ -129,6 +131,19 @@ fn handle_conn(mut stream: TcpStream, routes: Arc<Vec<MockRoute>>, verbose: bool
                 if buf.windows(4).any(|w| w == b"\r\n\r\n") {
                     break;
                 }
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::Interrupted
+                        | std::io::ErrorKind::WouldBlock
+                        | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                if std::time::Instant::now() > deadline {
+                    break;
+                }
+                continue;
             }
             Err(_) => break,
         }
