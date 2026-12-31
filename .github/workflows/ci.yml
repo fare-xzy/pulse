@@ -23,16 +23,26 @@ jobs:
           cache: npm
 
       - name: 安装依赖
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
       - name: 前端测试（jsdom 冒烟 + 纯函数）
         run: npm test
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
 
       - uses: swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
+
+      - name: 格式检查（rustfmt）
+        working-directory: src-tauri
+        run: cargo fmt --check
+
+      - name: 静态检查（clippy -D warnings）
+        working-directory: src-tauri
+        run: cargo clippy --lib --all-targets -- -D warnings
 
       - name: Rust 单测
         working-directory: src-tauri

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>脉搏 · Pulse — 本地优先的接口调试 / 接口测试工具</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: -apple-system, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+    background:
+      radial-gradient(900px 480px at 10% -10%, rgba(45,226,168,.14), transparent 60%),
+      radial-gradient(800px 500px at 100% 0%, rgba(34,184,240,.10), transparent 55%),
+      #0a0d12;
+    color: #e7edf6; line-height: 1.65; -webkit-font-smoothing: antialiased;
+  }
+  a { color: #2de2a8; text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 56px 22px 80px; }
+  header { display: flex; align-items: center; gap: 14px; margin-bottom: 26px; }
+  .logo {
+    width: 46px; height: 46px; border-radius: 13px; display: grid; place-items: center;
+    background: linear-gradient(145deg, rgba(45,226,168,.22), rgba(34,184,240,.12));
+    border: 1px solid rgba(45,226,168,.35); box-shadow: 0 0 22px rgba(45,226,168,.2);
+  }
+  h1 { font-size: 26px; margin: 0; letter-spacing: .5px; }
+  h1 small { font-size: 13px; color: #7f8ca1; font-weight: 500; margin-left: 8px; letter-spacing: 1px; }
+  .lead { font-size: 16px; color: #b6c2d4; margin: 0 0 26px; max-width: 720px; }
+  .cta { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 34px; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 8px; padding: 10px 18px; border-radius: 10px;
+    font-weight: 700; font-size: 14px; border: 1px solid #1f2733; background: #141a23; color: #e7edf6;
+  }
+  .btn:hover { border-color: #2de2a8; text-decoration: none; }
+  .btn.primary { background: linear-gradient(135deg, #2de2a8, #22b8f0); color: #04120e; border: none; }
+  .shots { display: grid; gap: 14px; margin: 0 0 40px; }
+  .shots img { width: 100%; border-radius: 12px; border: 1px solid #1f2733; box-shadow: 0 22px 60px -24px rgba(0,0,0,.8); display: block; }
+  h2 { font-size: 17px; margin: 38px 0 14px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+  .card { border: 1px solid #1f2733; border-radius: 12px; padding: 14px 16px; background: rgba(16,20,27,.7); }
+  .card b { display: block; margin-bottom: 4px; color: #e7edf6; font-size: 14px; }
+  .card span { color: #8b97aa; font-size: 13px; }
+  footer { margin-top: 48px; color: #556175; font-size: 12.5px; border-top: 1px solid #1f2733; padding-top: 16px; display: flex; gap: 16px; flex-wrap: wrap; }
+  code { font-family: ui-monospace, Menlo, monospace; background: #141a23; border: 1px solid #1f2733; border-radius: 5px; padding: 1px 6px; font-size: 12.5px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none"><path d="M2 13h4l2.2-6 3.4 11 2.8-8 1.8 3H22" stroke="#2de2a8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </div>
+    <h1>脉搏 · Pulse <small>Postman 的轻量替代</small></h1>
+  </header>
+
+  <p class="lead">
+    本地优先的接口调试 / 接口测试桌面工具。Tauri 2 + Rust + 原生 JS，装好就能离线用；
+    集合、环境、历史、Cookie 全部存在一个 <code>pulse-data.json</code> 里，想备份随手复制。
+    能导入 Postman 集合，也能用 CLI 把断言接进 CI。
+  </p>
+
+  <div class="cta">
+    <a class="btn primary" href="https://github.com/fare-xzy/pulse/releases/latest">下载最新版</a>
+    <a class="btn" href="https://github.com/fare-xzy/pulse">GitHub 仓库</a>
+    <a class="btn" href="https://github.com/fare-xzy/pulse/blob/main/CHANGELOG.md">更新日志</a>
+    <a class="btn" href="https://github.com/fare-xzy/pulse/blob/main/docs/ROADMAP.md">路线图</a>
+  </div>
+
+  <div class="shots">
+    <img src="screenshots/ui-light.png" alt="Pulse 浅色主题" />
+    <img src="screenshots/ui-dark.png" alt="Pulse 深色主题" />
+  </div>
+
+  <h2>能做什么</h2>
+  <div class="grid">
+    <div class="card"><b>请求与认证</b><span>任意 HTTP 方法、Body 7 种模式（含 GraphQL / multipart 文件）、Auth 8 种（含 Digest、OAuth2 授权码）、代理、mTLS、自定义 CA</span></div>
+    <div class="card"><b>脚本与断言</b><span>请求前脚本 + 测试脚本，<code>pm.*</code> / <code>pm.test</code> 风格断言，集合 / 文件夹级脚本继承</span></div>
+    <div class="card"><b>Collection Runner</b><span>迭代、并发、间隔、CSV/JSON 数据驱动、与上次运行对比、JUnit / HTML / JSON 报告</span></div>
+    <div class="card"><b>导入导出</b><span>Postman v2.1、OpenAPI 3 / Swagger、HAR、cURL、.env；导出 Postman / Markdown / HTML 文档</span></div>
+    <div class="card"><b>压测</b><span>并发虚拟用户，实时 RPS 与 P50/P90/P95/P99，状态码 / 错误分布，JSON + HTML 报告</span></div>
+    <div class="card"><b>WebSocket / Mock / 监控</b><span>ws / wss 客户端、本地 Mock Server（示例响应起服务）、定时监控集合</span></div>
+    <div class="card"><b>命令行 CLI</b><span><code>node cli/pulse-run.mjs data.json --collection 名称 --junit out.xml</code>，退出码可接 CI</span></div>
+    <div class="card"><b>双主题</b><span>深色 / 浅色一键切换，默认跟随系统；三栏布局，集合树拖拽排序</span></div>
+  </div>
+
+  <h2>下载</h2>
+  <div class="grid">
+    <div class="card"><b>macOS Apple Silicon</b><span><code>Pulse_&lt;版本&gt;_aarch64.dmg</code>（M 系列芯片）</span></div>
+    <div class="card"><b>macOS Intel</b><span><code>Pulse_&lt;版本&gt;_x64.dmg</code></span></div>
+    <div class="card"><b>Windows</b><span><code>*_x64-setup.exe</code> / <code>*_x64_en-US.msi</code></span></div>
+    <div class="card"><b>Linux</b><span><code>.deb</code> / <code>.rpm</code> / <code>.AppImage</code></span></div>
+  </div>
+
+  <footer>
+    <span>MIT License</span>
+    <span>构建未签名，首次打开被拦请右键 → 打开</span>
+    <a href="https://github.com/fare-xzy/pulse/releases">全部版本</a>
+  </footer>
+</div>
+</body>
+</html>

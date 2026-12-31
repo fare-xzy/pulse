@@ -83,6 +83,14 @@ export async function openAnyFile() {
   }
 }
 
+export function checkUpdate() {
+  return invoke('check_update');
+}
+
+export function openExternal(url) {
+  return invoke('open_external', { url });
+}
+
 export function oauth2Token(args) {
   return invoke('oauth2_token', { args });
 }

@@ -90,7 +90,10 @@ fn escape_quotes(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-fn build_multipart(parts: &[MultipartPart], started: &Instant) -> Result<(Vec<u8>, String), String> {
+fn build_multipart(
+    parts: &[MultipartPart],
+    started: &Instant,
+) -> Result<(Vec<u8>, String), String> {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -108,8 +111,7 @@ fn build_multipart(parts: &[MultipartPart], started: &Instant) -> Result<(Vec<u8
             if path.is_empty() {
                 return Err(format!("multipart 文件字段「{}」没有选择文件", p.key));
             }
-            let bytes = std::fs::read(&path)
-                .map_err(|e| format!("读取文件失败 {path}: {e}"))?;
+            let bytes = std::fs::read(&path).map_err(|e| format!("读取文件失败 {path}: {e}"))?;
             let fname = std::path::Path::new(&path)
                 .file_name()
                 .map(|s| s.to_string_lossy().to_string())
@@ -310,7 +312,10 @@ fn build_digest_auth(
             format!(", qop=auth, nc={}, cnonce=\"{}\"", nc, cnonce),
         )
     } else {
-        (md5_hex(&format!("{}:{}:{}", ha1, nonce, ha2)), String::new())
+        (
+            md5_hex(&format!("{}:{}:{}", ha1, nonce, ha2)),
+            String::new(),
+        )
     };
 
     let mut header = format!(
@@ -382,8 +387,14 @@ fn send_inner(req: RequestArgs) -> ResponseResult {
 
     let mut tls_builder = ureq::tls::TlsConfig::builder().disable_verification(!verify_tls);
     if let (Some(cert_path), Some(key_path)) = (
-        req.client_cert.as_deref().map(str::trim).filter(|s| !s.is_empty()),
-        req.client_key.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+        req.client_cert
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
+        req.client_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
     ) {
         let cert_bytes = match std::fs::read(cert_path) {
             Ok(b) => b,
@@ -424,7 +435,12 @@ fn send_inner(req: RequestArgs) -> ResponseResult {
         tls_builder =
             tls_builder.client_cert(Some(ureq::tls::ClientCert::new_with_certs(&[cert], key)));
     }
-    if let Some(ca_path) = req.ca_cert.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(ca_path) = req
+        .ca_cert
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         let ca_bytes = match std::fs::read(ca_path) {
             Ok(b) => b,
             Err(e) => {
@@ -584,10 +600,7 @@ fn send_inner(req: RequestArgs) -> ResponseResult {
                     resp = match send_with_headers(&h2) {
                         Ok(r) => r,
                         Err(msg) => {
-                            return ResponseResult::fail(
-                                msg,
-                                started.elapsed().as_millis() as u64,
-                            )
+                            return ResponseResult::fail(msg, started.elapsed().as_millis() as u64)
                         }
                     };
                 }
@@ -665,7 +678,9 @@ fn urlencode(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
             _ => out.push_str(&format!("%{:02X}", b)),
         }
     }
@@ -807,7 +822,6 @@ pub fn oauth2_token(args: OAuth2Args) -> OAuth2Token {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -902,13 +916,27 @@ mod tests {
         assert_eq!(res.status_text, "OK");
         assert!(res.body_text.contains("\"from\":\"echo\""));
         assert!(res.is_text);
-        assert!(res.headers.iter().any(|(k, v)| k.eq_ignore_ascii_case("set-cookie") && v.contains("sid=xyz")));
-        assert!(req_text.contains("multipart/form-data; boundary="), "缺 multipart content-type: {}", req_text);
+        assert!(res
+            .headers
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("set-cookie") && v.contains("sid=xyz")));
+        assert!(
+            req_text.contains("multipart/form-data; boundary="),
+            "缺 multipart content-type: {}",
+            req_text
+        );
         assert!(req_text.contains("name=\"name\""), "缺文本字段");
         assert!(req_text.contains("aheng"), "缺文本字段值");
-        assert!(req_text.contains("filename=\"pulse_test_upload.txt\""), "缺文件名");
+        assert!(
+            req_text.contains("filename=\"pulse_test_upload.txt\""),
+            "缺文件名"
+        );
         assert!(req_text.contains("file-content-123"), "缺文件内容");
-        assert!(req_text.to_lowercase().contains("x-test: 1"), "缺请求头: {}", req_text);
+        assert!(
+            req_text.to_lowercase().contains("x-test: 1"),
+            "缺请求头: {}",
+            req_text
+        );
         let _ = std::fs::remove_file(&tmp);
     }
 
@@ -936,7 +964,10 @@ mod tests {
         let raw = handle.join().unwrap();
         assert!(res.ok, "请求失败: {:?}", res.error);
         assert_eq!(res.status, 200);
-        assert!(raw.windows(4).any(|w| w == [0u8, 1, 2, 250]), "原始字节没发出去");
+        assert!(
+            raw.windows(4).any(|w| w == [0u8, 1, 2, 250]),
+            "原始字节没发出去"
+        );
         assert!(String::from_utf8_lossy(&raw).contains("PUT /raw"));
         let _ = std::fs::remove_file(&tmp);
     }
@@ -964,7 +995,9 @@ mod tests {
         let txt = String::from_utf8_lossy(&raw).to_string();
         assert!(res.ok);
         assert!(txt.starts_with("POST /q?x=1 HTTP/1.1"));
-        assert!(txt.to_lowercase().contains("content-type: application/json"));
+        assert!(txt
+            .to_lowercase()
+            .contains("content-type: application/json"));
         assert!(txt.contains("{\"a\":1}"));
     }
 
@@ -1006,6 +1039,102 @@ mod tests {
         });
         assert!(!r2.ok && r2.error.as_deref().unwrap_or("").contains("读取文件失败"));
     }
+}
+
+// ---------------------------------------------------------------- 检查更新（走 GitHub Releases API）
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    pub ok: bool,
+    pub current: String,
+    pub latest: String,
+    pub has_update: bool,
+    pub url: String,
+    pub notes: String,
+    pub error: Option<String>,
+}
+
+fn parse_ver(v: &str) -> (u64, u64, u64) {
+    let core = v
+        .trim()
+        .trim_start_matches('v')
+        .split('-')
+        .next()
+        .unwrap_or("");
+    let mut it = core.split('.').map(|x| x.parse::<u64>().unwrap_or(0));
+    (
+        it.next().unwrap_or(0),
+        it.next().unwrap_or(0),
+        it.next().unwrap_or(0),
+    )
+}
+
+#[tauri::command(async)]
+pub fn check_update() -> UpdateInfo {
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let mut out = UpdateInfo {
+        ok: false,
+        current: current.clone(),
+        latest: String::new(),
+        has_update: false,
+        url: "https://github.com/fare-xzy/pulse/releases/latest".to_string(),
+        notes: String::new(),
+        error: None,
+    };
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(10)))
+        .build()
+        .new_agent();
+    let mut resp = match agent
+        .get("https://api.github.com/repos/fare-xzy/pulse/releases/latest")
+        .header("Accept", "application/vnd.github+json")
+        .header("User-Agent", "Pulse-Update-Check")
+        .call()
+    {
+        Ok(r) => r,
+        Err(e) => {
+            out.error = Some(format!("检查更新失败: {e}"));
+            return out;
+        }
+    };
+    let body = resp.body_mut().read_to_string().unwrap_or_default();
+    let v: serde_json::Value = match serde_json::from_str(&body) {
+        Ok(v) => v,
+        Err(e) => {
+            out.error = Some(format!("更新信息解析失败: {e}"));
+            return out;
+        }
+    };
+    out.latest = v
+        .get("tag_name")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .trim_start_matches('v')
+        .to_string();
+    out.url = v
+        .get("html_url")
+        .and_then(|x| x.as_str())
+        .unwrap_or(&out.url)
+        .to_string();
+    out.notes = v
+        .get("name")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    out.has_update = parse_ver(&out.latest) > parse_ver(&current);
+    out.ok = true;
+    out
+}
+
+/// 只允许打开 http/https 链接（给「检查更新」之类用）
+#[tauri::command(async)]
+pub fn open_external(url: String) -> Result<(), String> {
+    let u = url.trim();
+    if !(u.starts_with("http://") || u.starts_with("https://")) {
+        return Err("只允许打开 http/https 链接".to_string());
+    }
+    open_browser(u)
 }
 
 // ---------------------------------------------------------------- OAuth2 授权码流程（本地回调）
@@ -1078,7 +1207,7 @@ fn write_http(stream: &mut std::net::TcpStream, status: u16, content_type: &str,
         status,
         reason,
         content_type,
-        body.as_bytes().len()
+        body.len()
     );
     let _ = stream.write_all(head.as_bytes());
     let _ = stream.write_all(body.as_bytes());
@@ -1122,12 +1251,7 @@ fn wait_for_code(
                     None => (target.clone(), String::new()),
                 };
                 if req_path != path {
-                    write_http(
-                        &mut stream,
-                        404,
-                        "text/plain; charset=utf-8",
-                        "not found",
-                    );
+                    write_http(&mut stream, 404, "text/plain; charset=utf-8", "not found");
                     continue;
                 }
                 let mut code = String::new();
@@ -1259,7 +1383,12 @@ mod digest_tests {
     use std::net::TcpListener;
 
     fn verify_digest_header(line: &str, method: &str, uri: &str) -> bool {
-        let val = line.splitn(2, ':').nth(1).unwrap_or("").trim().to_string();
+        let val = line
+            .split_once(':')
+            .map(|x| x.1)
+            .unwrap_or("")
+            .trim()
+            .to_string();
         let kv = match parse_digest_challenge(&val) {
             Some(v) => v,
             None => return false,
@@ -1344,13 +1473,20 @@ mod digest_tests {
         });
         handle.join().unwrap();
         assert!(res.ok, "{:?}", res.error);
-        assert_eq!(res.status, 200, "err={:?} body={}", res.error, res.body_text);
+        assert_eq!(
+            res.status, 200,
+            "err={:?} body={}",
+            res.error, res.body_text
+        );
         assert!(res.body_text.contains("\"authed\":true"));
     }
 
     #[test]
     fn digest_challenge_parser() {
-        let v = parse_digest_challenge("Digest realm=\"a,b\", nonce=\"123\", qop=\"auth,auth-int\", stale=false").unwrap();
+        let v = parse_digest_challenge(
+            "Digest realm=\"a,b\", nonce=\"123\", qop=\"auth,auth-int\", stale=false",
+        )
+        .unwrap();
         let get = |k: &str| {
             v.iter()
                 .find(|(kk, _)| kk == k)
@@ -1418,9 +1554,8 @@ mod oauth2_tests {
             let mut b = [0u8; 512];
             let _ = s.read(&mut b);
             let mut s2 = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
-            let _ = s2.write_all(
-                b"GET /callback?code=CODE-123&state=st1 HTTP/1.1\r\nHost: x\r\n\r\n",
-            );
+            let _ =
+                s2.write_all(b"GET /callback?code=CODE-123&state=st1 HTTP/1.1\r\nHost: x\r\n\r\n");
             let mut b2 = [0u8; 2048];
             let _ = s2.read(&mut b2);
             String::from_utf8_lossy(&b2).to_string()
@@ -1448,7 +1583,8 @@ mod oauth2_tests {
     #[test]
     fn wait_for_code_times_out() {
         let (listener, _port) = nonblock_listener();
-        let err = wait_for_code(listener, "/callback", "s", Duration::from_millis(120)).unwrap_err();
+        let err =
+            wait_for_code(listener, "/callback", "s", Duration::from_millis(120)).unwrap_err();
         assert!(err.contains("超时"), "{err}");
     }
 

@@ -1,0 +1,22 @@
+name: 功能建议
+description: 缺什么功能 / 哪个地方不好用
+title: "[feature] "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 想解决什么问题
+      description: 描述场景，不要只写"加个 xxx"
+      placeholder: 例：导入的 Postman 集合里有 200 个请求，现在只能一个个点开跑
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: 期望怎么做
+      placeholder: 例：Runner 里加一个"按 ID 筛选要跑的请求"
+  - type: textarea
+    id: alternative
+    attributes:
+      label: 现在怎么绕过去的 / 有其它工具可以参照吗

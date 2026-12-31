@@ -15,6 +15,8 @@ pub fn run() {
             store::data_file_path,
             http::oauth2_token,
             http::oauth2_auth_code,
+            http::check_update,
+            http::open_external,
             mock::mock_start,
             mock::mock_stop,
             mock::mock_status,

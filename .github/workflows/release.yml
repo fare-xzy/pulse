@@ -4,29 +4,55 @@ on:
   push:
     tags:
       - "v*"
-  workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
+  verify:
+    name: 校验版本号 + 生成更新说明
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 校验 tag 与各处版本号一致
+        run: bash scripts/check-version.sh "${GITHUB_REF_NAME}"
+
+      - name: 从 CHANGELOG.md 抽取本版更新说明
+        run: python3 scripts/release_notes.py "${GITHUB_REF_NAME}" --output release-notes.md
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: release-notes.md
+          retention-days: 3
+
   build:
-    name: 打包 ${{ matrix.platform }}
+    name: 打包 ${{ matrix.label }}
+    needs: verify
     strategy:
       fail-fast: false
       matrix:
         include:
           # macOS 拆成两个包：Apple Silicon（aarch64）和 Intel（x64）各一个 dmg
-          - platform: macos-latest
+          - label: macos-aarch64
+            platform: macos-latest
             args: --target aarch64-apple-darwin
             rust-targets: aarch64-apple-darwin
-          - platform: macos-latest
+          - label: macos-x64
+            platform: macos-latest
             args: --target x86_64-apple-darwin
             rust-targets: x86_64-apple-darwin
-          - platform: ubuntu-22.04
+          - label: linux-x64
+            platform: ubuntu-22.04
             args: ""
             rust-targets: ""
-          - platform: windows-latest
+          - label: windows-x64
+            platform: windows-latest
             args: ""
             rust-targets: ""
     runs-on: ${{ matrix.platform }}
@@ -36,8 +62,8 @@ jobs:
       - name: Linux 系统依赖（webkit2gtk 等）
         if: matrix.platform == 'ubuntu-22.04'
         run: |
-          SUDO_ASKPASS="$__hermes_sudo_dir/a" sudo "${__hermes_sudo_o[@]}" apt-get update
-          SUDO_ASKPASS="$__hermes_sudo_dir/a" sudo "${__hermes_sudo_o[@]}" apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
       - uses: actions/setup-node@v4
         with:
@@ -45,7 +71,7 @@ jobs:
           cache: npm
 
       - name: 安装依赖
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -55,21 +81,61 @@ jobs:
         with:
           workspaces: src-tauri
 
-      - uses: tauri-apps/tauri-action@v0
+      - name: 打包（只构建，发布交给最后的 release job）
+        uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: "."
-          tagName: ${{ github.ref_name }}
-          releaseName: "Pulse ${{ github.ref_name }}"
-          releaseBody: |
-            脉搏 Pulse ${{ github.ref_name }} 安装包。
-
-            完整功能清单见仓库 [CHANGELOG.md](https://github.com/fare-xzy/pulse/blob/main/CHANGELOG.md)。
-
-            - macOS：`*.dmg`（Apple Silicon 用 aarch64，Intel 用 x64）
-            - Windows：`*.exe` / `*.msi`
-            - Linux：`*.deb` / `*.AppImage`
-          releaseDraft: false
-          prerelease: false
           args: ${{ matrix.args }}
+
+      - name: 上传安装包
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundles-${{ matrix.label }}
+          path: |
+            src-tauri/target/**/release/bundle/**/*.dmg
+            src-tauri/target/**/release/bundle/**/*.deb
+            src-tauri/target/**/release/bundle/**/*.rpm
+            src-tauri/target/**/release/bundle/**/*.AppImage
+            src-tauri/target/**/release/bundle/**/*.exe
+            src-tauri/target/**/release/bundle/**/*.msi
+            src-tauri/target/**/release/bundle/**/*.app.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: 发布 GitHub Release
+    needs: [verify, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+
+      - name: 发布 GitHub Release（更新说明来自 CHANGELOG；带 - 的 tag 标 prerelease）
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          cp dist/release-notes/release-notes.md out/notes.md
+          find dist/bundles-* -type f -exec cp {} out/ \;
+          ls -lh out
+          case "$TAG" in *-*) PRE=(--prerelease);; *) PRE=(--latest);; esac
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "Pulse $TAG" --notes-file out/notes.md "${PRE[@]}"
+          else
+            gh release create "$TAG" --title "Pulse $TAG" --notes-file out/notes.md "${PRE[@]}"
+          fi
+          find out -type f ! -name notes.md -exec gh release upload "$TAG" {} --clobber \;
+
+      - name: 发布 CLI 到 npm（配置了 NPM_TOKEN 才执行）
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then echo "未配置 NPM_TOKEN，跳过 CLI 发布"; exit 0; fi
+          cd cli
+          npm publish --access public --//registry.npmjs.org/:_authToken="$NODE_AUTH_TOKEN"

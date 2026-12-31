@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 下载安装包 / 看更新日志
+    url: https://github.com/fare-xzy/pulse/releases
+    about: 最新版本和每个版本改了什么
+  - name: 路线图
+    url: https://github.com/fare-xzy/pulse/blob/main/docs/ROADMAP.md
+    about: 已经规划但还没做的功能

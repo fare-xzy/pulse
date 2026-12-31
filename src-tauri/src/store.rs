@@ -6,7 +6,10 @@ use std::path::PathBuf;
 use tauri::{AppHandle, Manager};
 
 fn data_file(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app.path().app_data_dir().map_err(|e| format!("取数据目录失败: {e}"))?;
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("取数据目录失败: {e}"))?;
     fs::create_dir_all(&dir).map_err(|e| format!("创建数据目录失败: {e}"))?;
     Ok(dir.join("pulse-data.json"))
 }

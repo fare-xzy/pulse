@@ -30,6 +30,7 @@ import { toMarkdown, toHtmlDoc } from './docs.js';
 import { summarizeLoad, buildLoadHtmlReport } from './loadtest.js';
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
+const APP_VERSION = '0.0.1';
 const els = {};
 const state = {
   tabs: [],
@@ -221,7 +222,7 @@ function renderStatusbar() {
   if (tab && tab.response && !tab.sending) {
     items.push(h('span', { class: 'sb-item' }, `上次响应 ${tab.response.ok ? tab.response.status : '失败'} · ${tab.response.durationMs || 0} ms`));
   }
-  items.push(h('span', { class: 'sb-item' }, 'v0.0.1'));
+  items.push(h('span', { class: 'sb-item' }, 'v' + APP_VERSION));
   els.statusbar.append(...items);
 }
 
@@ -2752,6 +2753,23 @@ function openSettingsModal() {
     ),
     cookieLabel,
     cookieList,
+    h('div', { class: 'field-row' },
+      h('span', { class: 'field-label' }, '版本'),
+      h('span', { class: 'hint', style: 'flex:1' }, 'v' + APP_VERSION),
+      h('button', { class: 'btn', onclick: async (e) => {
+        const btn = e && e.currentTarget;
+        if (btn) btn.disabled = true;
+        try {
+          const r = await api.checkUpdate();
+          if (!r || !r.ok) { toast('检查更新失败: ' + ((r && r.error) || '未知错误'), 'err'); return; }
+          if (!r.hasUpdate) { toast('已是最新版本 v' + r.current); return; }
+          toast(`发现新版本 v${r.latest}（当前 v${r.current}），正在打开下载页…`);
+          try { await api.openExternal(r.url); } catch (e) { toast('打开浏览器失败: ' + (e && e.message ? e.message : e), 'err'); }
+        } finally {
+          if (btn) btn.disabled = false;
+        }
+      } }, '检查更新'),
+    ),
     h('div', { class: 'form-label' }, '数据文件'),
     pathBox,
     h('div', { class: 'hint' }, 'mTLS：同时选「客户端证书」+「客户端私钥」才生效；自定义 CA 用于内网自签根证书（只取 PEM 里第一张证书）。集合、环境、历史、Cookie 全部存在这一个 JSON 文件里，可直接复制备份。'),

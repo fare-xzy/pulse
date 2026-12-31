@@ -1,0 +1,57 @@
+name: Bug 反馈
+description: 某个功能没法用 / 结果和预期不一样
+title: "[bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。请尽量写清楚，能贴截图更好。
+  - type: input
+    id: version
+    attributes:
+      label: Pulse 版本
+      placeholder: "例：v0.0.1（窗口左下角 / Release 标签）"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: 系统
+      options:
+        - macOS（Apple Silicon）
+        - macOS（Intel）
+        - Windows
+        - Linux
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么
+      description: 你做了什么、期待什么、实际发生了什么
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 新建集合 / 导入 xxx
+        2. 发送 GET http://...
+        3. 看到 ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志 / 截图 / 请求配置
+      description: 报错原文、响应、脚本（**去掉 token / 密码 / 内网地址**）
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 自查
+      options:
+        - label: 我搜过现有 Issue，没有重复
+          required: true

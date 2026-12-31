@@ -272,17 +272,14 @@ fn ws_connect_inner(id: &str, url: &str, headers: &[(String, String)]) -> Result
         None => (rest, "/"),
     };
     let (host, port) = match hostport.rsplit_once(':') {
-        Some((h, p)) => (
-            h,
-            p.parse::<u16>().map_err(|_| format!("端口不合法: {p}"))?,
-        ),
+        Some((h, p)) => (h, p.parse::<u16>().map_err(|_| format!("端口不合法: {p}"))?),
         None => (hostport, if scheme_l == "wss" { 443 } else { 80 }),
     };
     if host.is_empty() {
         return Err("URL 缺少主机名".to_string());
     }
-    let tcp = TcpStream::connect((host, port))
-        .map_err(|e| format!("连接 {host}:{port} 失败: {e}"))?;
+    let tcp =
+        TcpStream::connect((host, port)).map_err(|e| format!("连接 {host}:{port} 失败: {e}"))?;
     let _ = tcp.set_nodelay(true);
     let _ = tcp.set_read_timeout(Some(Duration::from_millis(200)));
 
@@ -415,7 +412,9 @@ pub fn ws_connect(args: WsConnectArgs) -> WsConnectResult {
 pub fn ws_send(id: String, text: String) -> Result<(), String> {
     let stream = {
         let g = WS.lock().map_err(|_| "状态锁异常".to_string())?;
-        let map = g.as_ref().ok_or_else(|| "没有活动的 WebSocket".to_string())?;
+        let map = g
+            .as_ref()
+            .ok_or_else(|| "没有活动的 WebSocket".to_string())?;
         let c = map.get(&id).ok_or_else(|| "连接不存在".to_string())?;
         if c.closed.load(Ordering::Relaxed) {
             return Err("连接已关闭".to_string());
@@ -594,7 +593,7 @@ mod tests {
         assert_eq!(try_parse_frame(&mut b), Some((1, b"abc".to_vec())));
         assert!(try_parse_frame(&mut b).is_none());
         // 126 长度 + masked
-        let payload = vec![b'z'; 200];
+        let payload = [b'z'; 200];
         let mask = [1u8, 2, 3, 4];
         let mut f = vec![0x81, 0x80 | 126, 0, 200];
         f.extend_from_slice(&mask);

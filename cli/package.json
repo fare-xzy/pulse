@@ -1,0 +1,16 @@
+{
+  "name": "pulse-cli",
+  "version": "0.0.1",
+  "description": "脉搏 Pulse 的命令行运行器：跑收藏集、输出 JUnit / HTML / JSON 报告",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "pulse-run": "./pulse-run.mjs"
+  },
+  "files": [
+    "pulse-run.mjs"
+  ],
+  "engines": {
+    "node": ">=18"
+  }
+}

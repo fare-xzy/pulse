@@ -1,6 +1,10 @@
 # 更新日志
 
-## 0.0.1（首个公开版本）
+本项目所有值得注意的改动都记在这里，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
+
+## [0.0.1] - 2026-01-01
+
+首个公开版本：可替代 Postman 日常使用的本地接口调试 / 接口测试工具。
 
 ### 请求
 - GET / POST / PUT / PATCH / DELETE / HEAD / OPTIONS，URL 与查询参数双向同步
@@ -34,3 +38,5 @@
 - 代码生成：cURL / JavaScript fetch / Python requests / Java 11 / Go
 - CLI：`node cli/pulse-run.mjs <pulse-data.json> --collection 名称 [--junit x.xml]`，退出码可接 CI
 - 界面跟随系统深 / 浅色
+
+[0.0.1]: https://github.com/fare-xzy/pulse/releases/tag/v0.0.1

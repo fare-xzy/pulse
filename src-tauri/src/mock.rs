@@ -77,7 +77,11 @@ fn norm_path(p: &str) -> String {
     };
     let p = p.split('?').next().unwrap_or("/");
     let p = p.split('#').next().unwrap_or("/");
-    if p.is_empty() { "/".to_string() } else { p.to_string() }
+    if p.is_empty() {
+        "/".to_string()
+    } else {
+        p.to_string()
+    }
 }
 
 /// /users/{id} / /users/:id 这类路径模板按段匹配
@@ -87,9 +91,9 @@ fn path_matches(route_path: &str, req_path: &str) -> bool {
     if a.len() != b.len() {
         return false;
     }
-    a.iter().zip(b.iter()).all(|(x, y)| {
-        (x.starts_with('{') && x.ends_with('}')) || x.starts_with(':') || x == y
-    })
+    a.iter()
+        .zip(b.iter())
+        .all(|(x, y)| (x.starts_with('{') && x.ends_with('}')) || x.starts_with(':') || x == y)
 }
 
 fn respond(stream: &mut TcpStream, status: u16, headers: &[(String, String)], body: &str) {
@@ -110,7 +114,7 @@ fn respond(stream: &mut TcpStream, status: u16, headers: &[(String, String)], bo
     }
     out.push_str(&format!(
         "Content-Length: {}\r\nConnection: close\r\nAccess-Control-Allow-Origin: *\r\n\r\n",
-        body.as_bytes().len()
+        body.len()
     ));
     let _ = stream.write_all(out.as_bytes());
     let _ = stream.write_all(body.as_bytes());
@@ -186,10 +190,7 @@ fn start_inner(port: u16, routes: Vec<MockRoute>) -> Result<MockStatus, String> 
     let _ = mock_stop();
     let listener =
         TcpListener::bind(("127.0.0.1", port)).map_err(|e| format!("端口 {port} 绑定失败: {e}"))?;
-    let actual_port = listener
-        .local_addr()
-        .map(|a| a.port())
-        .unwrap_or(port);
+    let actual_port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
     listener
         .set_nonblocking(true)
         .map_err(|e| format!("设置非阻塞失败: {e}"))?;

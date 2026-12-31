@@ -7,9 +7,12 @@
 Tauri 2 · Rust · 原生 JavaScript · 无框架无构建 · 数据全在一个 JSON 文件里
 
 [![CI](https://github.com/fare-xzy/pulse/actions/workflows/ci.yml/badge.svg)](https://github.com/fare-xzy/pulse/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/fare-xzy/pulse/actions/workflows/codeql.yml/badge.svg)](https://github.com/fare-xzy/pulse/actions/workflows/codeql.yml)
 [![Release](https://img.shields.io/github/v/release/fare-xzy/pulse?include_prereleases&label=release)](https://github.com/fare-xzy/pulse/releases)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-0a0d12)](#下载安装)
 [![License](https://img.shields.io/github/license/fare-xzy/pulse?color=0fae86)](LICENSE)
+
+[项目主页](https://fare-xzy.github.io/pulse/) · [English](README.en.md)
 
 <img src="docs/screenshots/ui-light.png" width="860" alt="Pulse · 浅色主题">
 <img src="docs/screenshots/ui-dark.png" width="860" alt="Pulse · 深色主题">
@@ -70,15 +73,19 @@ Tauri 2 · Rust · 原生 JavaScript · 无框架无构建 · 数据全在一个
 需要：Rust 稳定版（1.77+）、Node 20+、`cargo install tauri-cli --version "^2"`。
 
 ```bash
-npm install                                   # 装 jsdom（跑前端测试用）
+npm ci                                        # 装 jsdom（跑前端测试用）
 cd src-tauri && cargo tauri dev               # 开发窗口（前端资源编译期嵌入，改 src/ 后需重启）
 ```
 
 ```bash
 npm test                                      # 前端全部测试（jsdom 冒烟 + 脚本/代码生成/导入/压测/CLI）
+cargo fmt --manifest-path src-tauri/Cargo.toml --check
+cargo clippy --manifest-path src-tauri/Cargo.toml --lib --all-targets -- -D warnings
 cargo test --manifest-path src-tauri/Cargo.toml --lib   # Rust 单测（http / digest / oauth2 / tls / ws / mock）
 cargo tauri build                             # 打包（产物在 src-tauri/target/release/bundle 或全局 target 目录）
 ```
+
+提交 PR 前请跑一遍上面的检查（CI 也是这些）；贡献流程见 [CONTRIBUTING.md](CONTRIBUTING.md)，安全问题报 [SECURITY.md](SECURITY.md)。
 
 **在浏览器里调界面**：前端不依赖 Tauri 也能跑。`python3 -m http.server 8787`，打开
 `http://127.0.0.1:8787/design/preview-live.html`（用桩数据喂 `window.__TAURI__.core.invoke`），
