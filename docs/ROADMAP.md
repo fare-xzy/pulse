@@ -66,7 +66,7 @@
 | 3 | ✅ Auth 扩充：API Key、OAuth2 客户端凭证 + 授权码（浏览器 + 本地回调）、Digest（401 挑战-响应 MD5 重发） | 真实接口鉴权不止 Bearer/Basic | M |
 | 4 | ✅ 变量体系：全局/集合/环境 作用域解析 + 动态变量 + 局部变量(pm.variables/数据行) + 集合级 auth 继承（请求 auth 选「继承集合」） | M |
 | 5 | ✅ Cookie Jar：响应 Set-Cookie 自动存 → 同域请求自动带（设置里可查看/清空） | 登录态接口必用 | S |
-| 6 | 🟡 请求设置：✅ 超时/重定向/TLS 校验/代理 ／ HTTP 版本·mTLS ⬜ | 内网/自签/https 接口场景 | S |
+| 6 | 🟡 请求设置：✅ 超时/重定向/TLS 校验开关/代理/✅ mTLS 客户端证书/✅ 自定义 CA ／ HTTP 版本（ureq 仅 1.1）⬜ | 内网/自签/https 接口场景 | S |
 | 7 | 🟡 响应增强：✅ 复制为 cURL、查找(mark 高亮+计数)、保存到文件 ／ Example·XML/HTML 预览 ⬜ | 日常高频 | M |
 | 8 | ✅ 集合文件夹层级 + 搜索 + 拖拽排序（HTML5 DnD，跨集合/跨文件夹，禁拖进自己）+ 描述 | 集合一大就乱 | M |
 | 9 | ✅ 代码生成：cURL / Java 11 / Python requests / Go / JS fetch（自动替换变量+鉴权头） | 研发拿来直接贴代码 | S |
@@ -140,3 +140,4 @@
 - ✅ Cookie Jar 管理：设置里列出每条 cookie（名/值/域）+ 单条删除
 - ✅ P1-3 Digest 认证：前端 auth 类型 digest（账密，变量替换）→ `built.digest` → 后端 `send_inner` 收到 401 + `WWW-Authenticate: Digest` 后 `parse_digest_challenge` / `build_digest_auth` 重发一次（md5 crate，离线缓存里有）；Rust 3 条单测（401→200 成功、挑战解析、无 digest 保持 401）。CLI 明确不支持 digest。
 - ✅ P1-3 OAuth2 授权码：`oauth2_auth_code` 命令（Rust 绑本地回调端口 127.0.0.1，`open`/`xdg-open` 打开浏览器，`wait_for_code` 解析 code+state、state 校验、超时、返回 HTML「授权完成」页）→ 再用 `oauth2_token` 的 grant_type=authorization_code 换 token；前端 OAuth2 面板加「授权方式」下拉（客户端凭证/授权码）+ Auth URL / Redirect URI 字段 + 「浏览器授权…」按钮；run.js 在 authcode 模式下不自动取 token；Rust +5 单测（回调成功/错误 state/超时/授权码换 token）
+- ✅ P1-6 mTLS + 自定义 CA：设置里三行（客户端证书/客户端私钥/自定义 CA 的 PEM 路径，文件对话框选）→ run.js 带 clientCert/clientKey/caCert → Rust `ureq::tls::{Certificate,PrivateKey,ClientCert,RootCerts}` 装配 TlsConfig；文件缺失/解析失败直接返回明确错误；Rust 2 条单测；CLI 对这些字段与 proxy 明确报不支持。

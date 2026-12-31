@@ -51,6 +51,15 @@ pub struct RequestArgs {
     pub proxy: Option<String>,
     #[serde(default)]
     pub digest: Option<DigestArgs>,
+    /// 客户端证书 PEM 路径（mTLS）
+    #[serde(default)]
+    pub client_cert: Option<String>,
+    /// 客户端私钥 PEM 路径（mTLS）
+    #[serde(default)]
+    pub client_key: Option<String>,
+    /// 自定义根证书 / CA PEM 路径（自签内网站点）
+    #[serde(default)]
+    pub ca_cert: Option<String>,
 }
 
 fn guess_content_type(path: &str) -> &'static str {
@@ -371,9 +380,72 @@ fn send_inner(req: RequestArgs) -> ResponseResult {
     let follow = req.follow_redirects.unwrap_or(true);
     let verify_tls = req.verify_tls.unwrap_or(true);
 
-    let tls = ureq::tls::TlsConfig::builder()
-        .disable_verification(!verify_tls)
-        .build();
+    let mut tls_builder = ureq::tls::TlsConfig::builder().disable_verification(!verify_tls);
+    if let (Some(cert_path), Some(key_path)) = (
+        req.client_cert.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+        req.client_key.as_deref().map(str::trim).filter(|s| !s.is_empty()),
+    ) {
+        let cert_bytes = match std::fs::read(cert_path) {
+            Ok(b) => b,
+            Err(e) => {
+                return ResponseResult::fail(
+                    format!("读取客户端证书失败 {cert_path}: {e}"),
+                    started.elapsed().as_millis() as u64,
+                )
+            }
+        };
+        let key_bytes = match std::fs::read(key_path) {
+            Ok(b) => b,
+            Err(e) => {
+                return ResponseResult::fail(
+                    format!("读取客户端私钥失败 {key_path}: {e}"),
+                    started.elapsed().as_millis() as u64,
+                )
+            }
+        };
+        let cert = match ureq::tls::Certificate::from_pem(&cert_bytes) {
+            Ok(c) => c,
+            Err(e) => {
+                return ResponseResult::fail(
+                    format!("客户端证书解析失败: {e}"),
+                    started.elapsed().as_millis() as u64,
+                )
+            }
+        };
+        let key = match ureq::tls::PrivateKey::from_pem(&key_bytes) {
+            Ok(k) => k,
+            Err(e) => {
+                return ResponseResult::fail(
+                    format!("客户端私钥解析失败: {e}"),
+                    started.elapsed().as_millis() as u64,
+                )
+            }
+        };
+        tls_builder =
+            tls_builder.client_cert(Some(ureq::tls::ClientCert::new_with_certs(&[cert], key)));
+    }
+    if let Some(ca_path) = req.ca_cert.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let ca_bytes = match std::fs::read(ca_path) {
+            Ok(b) => b,
+            Err(e) => {
+                return ResponseResult::fail(
+                    format!("读取 CA 证书失败 {ca_path}: {e}"),
+                    started.elapsed().as_millis() as u64,
+                )
+            }
+        };
+        let ca = match ureq::tls::Certificate::from_pem(&ca_bytes) {
+            Ok(c) => c,
+            Err(e) => {
+                return ResponseResult::fail(
+                    format!("CA 证书解析失败: {e}"),
+                    started.elapsed().as_millis() as u64,
+                )
+            }
+        };
+        tls_builder = tls_builder.root_certs(ureq::tls::RootCerts::new_with_certs(&[ca]));
+    }
+    let tls = tls_builder.build();
 
     let proxy = match &req.proxy {
         Some(p) if !p.trim().is_empty() => match ureq::Proxy::new(p.trim()) {
@@ -817,6 +889,9 @@ mod tests {
             follow_redirects: None,
             verify_tls: None,
             proxy: None,
+            client_cert: None,
+            client_key: None,
+            ca_cert: None,
             digest: None,
         });
         let raw = handle.join().unwrap();
@@ -853,6 +928,9 @@ mod tests {
             follow_redirects: None,
             verify_tls: None,
             proxy: None,
+            client_cert: None,
+            client_key: None,
+            ca_cert: None,
             digest: None,
         });
         let raw = handle.join().unwrap();
@@ -877,6 +955,9 @@ mod tests {
             follow_redirects: None,
             verify_tls: None,
             proxy: None,
+            client_cert: None,
+            client_key: None,
+            ca_cert: None,
             digest: None,
         });
         let raw = handle.join().unwrap();
@@ -900,6 +981,9 @@ mod tests {
             follow_redirects: None,
             verify_tls: None,
             proxy: None,
+            client_cert: None,
+            client_key: None,
+            ca_cert: None,
             digest: None,
         });
         assert!(!r.ok && r.error.as_deref().unwrap_or("").contains("URL"));
@@ -915,6 +999,9 @@ mod tests {
             follow_redirects: None,
             verify_tls: None,
             proxy: None,
+            client_cert: None,
+            client_key: None,
+            ca_cert: None,
             digest: None,
         });
         assert!(!r2.ok && r2.error.as_deref().unwrap_or("").contains("读取文件失败"));
@@ -1247,6 +1334,9 @@ mod digest_tests {
             follow_redirects: None,
             verify_tls: None,
             proxy: None,
+            client_cert: None,
+            client_key: None,
+            ca_cert: None,
             digest: Some(DigestArgs {
                 username: "alice".into(),
                 password: "p@ss".into(),
@@ -1298,6 +1388,9 @@ mod digest_tests {
             follow_redirects: None,
             verify_tls: None,
             proxy: None,
+            client_cert: None,
+            client_key: None,
+            ca_cert: None,
             digest: None,
         });
         handle.join().unwrap();
@@ -1414,5 +1507,63 @@ mod oauth2_tests {
         assert_eq!(tok.access_token, "AT-1");
         assert_eq!(tok.expires_in, Some(3600));
         assert!(req.contains("grant_type=authorization_code&code=ABC%2B123&redirect_uri=http%3A%2F%2F127.0.0.1%3A18365%2Fcallback&client_id=cid&client_secret=csec"), "{req}");
+    }
+}
+
+#[cfg(test)]
+mod tls_files_tests {
+    use super::*;
+
+    fn base(method: &str, url: &str) -> RequestArgs {
+        RequestArgs {
+            method: method.into(),
+            url: url.into(),
+            headers: vec![],
+            body: None,
+            multipart: None,
+            body_file: None,
+            timeout_ms: Some(1000),
+            follow_redirects: None,
+            verify_tls: None,
+            proxy: None,
+            digest: None,
+            client_cert: None,
+            client_key: None,
+            ca_cert: None,
+        }
+    }
+
+    #[test]
+    fn missing_client_cert_file_reports_error() {
+        let mut a = base("GET", "https://127.0.0.1:1/x");
+        a.client_cert = Some("/nonexistent/pulse-cert.pem".into());
+        a.client_key = Some("/nonexistent/pulse-key.pem".into());
+        let res = send_inner(a);
+        assert!(!res.ok);
+        assert!(res.error.unwrap_or_default().contains("读取客户端证书失败"));
+    }
+
+    #[test]
+    fn invalid_pem_reports_parse_error() {
+        let cert = std::env::temp_dir().join("pulse_bad_cert.pem");
+        let key = std::env::temp_dir().join("pulse_bad_key.pem");
+        std::fs::write(&cert, b"not a cert").unwrap();
+        std::fs::write(&key, b"not a key").unwrap();
+
+        let mut a = base("GET", "https://127.0.0.1:1/x");
+        a.client_cert = Some(cert.to_string_lossy().to_string());
+        a.client_key = Some(key.to_string_lossy().to_string());
+        let res = send_inner(a);
+        assert!(!res.ok);
+        assert!(res.error.unwrap_or_default().contains("客户端证书解析失败"));
+
+        let mut b = base("GET", "https://127.0.0.1:1/x");
+        b.ca_cert = Some(cert.to_string_lossy().to_string());
+        let res2 = send_inner(b);
+        assert!(!res2.ok);
+        assert!(res2.error.unwrap_or_default().contains("CA 证书解析失败"));
+
+        let _ = std::fs::remove_file(&cert);
+        let _ = std::fs::remove_file(&key);
     }
 }

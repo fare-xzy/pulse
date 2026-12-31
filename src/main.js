@@ -2196,6 +2196,23 @@ function openSettingsModal() {
   proxyIn.value = s.proxy || '';
   proxyIn.addEventListener('input', () => { s.proxy = proxyIn.value; scheduleSave(); });
 
+  // mTLS 客户端证书 / 自定义 CA
+  const tlsFileRows = [];
+  for (const [key, label] of [['clientCert', '客户端证书'], ['clientKey', '客户端私钥'], ['caCert', '自定义 CA']]) {
+    const inp = h('input', { class: 'text-input', placeholder: '未选择（PEM 文件）', readonly: true });
+    inp.value = s[key] || '';
+    const setPath = (p) => { s[key] = p; inp.value = p; scheduleSave(); };
+    inp.addEventListener('click', async () => {
+      const p = await api.openAnyFile();
+      if (p) setPath(p);
+    });
+    tlsFileRows.push(h('div', { class: 'field-row' },
+      h('span', { class: 'field-label' }, label),
+      inp,
+      h('button', { class: 'btn btn-ghost', onclick: () => setPath('') }, '清除'),
+    ));
+  }
+
   const cookieLabel = h('div', { class: 'hint' });
   const cookieList = h('div', { class: 'cookie-list' });
   const renderCookies = () => {
@@ -2220,6 +2237,7 @@ function openSettingsModal() {
     h('label', { class: 'check-row' }, followCb, '自动跟随重定向'),
     h('label', { class: 'check-row' }, verifyCb, '校验 HTTPS 证书（关闭可访问自签名 / 内网证书站点）'),
     h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '代理'), proxyIn),
+    ...tlsFileRows,
     h('div', { class: 'field-row' },
       h('span', { class: 'field-label' }, 'Cookie'),
       h('button', { class: 'btn', onclick: () => { db.cookies = []; scheduleSave(); renderCookies(); toast('已清空 Cookie'); } }, '清空 Cookie'),
@@ -2228,7 +2246,7 @@ function openSettingsModal() {
     cookieList,
     h('div', { class: 'form-label' }, '数据文件'),
     pathBox,
-    h('div', { class: 'hint' }, '集合、环境、历史、Cookie 全部存在这一个 JSON 文件里，可直接复制备份。'),
+    h('div', { class: 'hint' }, 'mTLS：同时选「客户端证书」+「客户端私钥」才生效；自定义 CA 用于内网自签根证书（只取 PEM 里第一张证书）。集合、环境、历史、Cookie 全部存在这一个 JSON 文件里，可直接复制备份。'),
   );
   openModal('设置', content, { width: 560 });
 }

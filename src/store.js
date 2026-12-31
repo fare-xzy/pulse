@@ -37,7 +37,7 @@ export const db = {
   history: [], // [{id, ts, method, url, status, ok, durationMs, request}]
   cookies: [], // [{name, value, domain, path, expires}]
   monitors: [], // [{id, name, collectionId, intervalMin, enabled, lastRunAt, lastStatus, lastMsg, history}]
-  settings: { timeoutMs: 60000, followRedirects: true, verifyTls: true, proxy: '' },
+  settings: { timeoutMs: 60000, followRedirects: true, verifyTls: true, proxy: '', clientCert: '', clientKey: '', caCert: '' },
 };
 
 export async function loadDb() {
@@ -48,7 +48,7 @@ export async function loadDb() {
       for (const k of Object.keys(db)) {
         if (parsed[k] !== undefined && parsed[k] !== null) db[k] = parsed[k];
       }
-      db.settings = { ...{ timeoutMs: 60000, followRedirects: true, verifyTls: true, proxy: '' }, ...db.settings };
+      db.settings = { ...{ timeoutMs: 60000, followRedirects: true, verifyTls: true, proxy: '', clientCert: '', clientKey: '', caCert: '' }, ...db.settings };
       migrateDb();
     }
   } catch (e) {

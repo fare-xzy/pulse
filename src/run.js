@@ -149,6 +149,9 @@ export function sendBuilt(built) {
     verifyTls: db.settings.verifyTls !== false,
     proxy: db.settings.proxy || '',
     digest: built.digest || null,
+    clientCert: db.settings.clientCert || '',
+    clientKey: db.settings.clientKey || '',
+    caCert: db.settings.caCert || '',
   });
 }
 

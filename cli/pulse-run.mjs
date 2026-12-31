@@ -71,6 +71,12 @@ async function fetchSend(req) {
   if (req.digest) {
     return responseFail('CLI 暂不支持 Digest 认证（桌面端可用）', started);
   }
+  if (req.clientCert || req.clientKey || req.caCert) {
+    return responseFail('CLI 暂不支持客户端证书 / 自定义 CA（桌面端可用）', started);
+  }
+  if (req.proxy) {
+    return responseFail('CLI 暂不支持代理设置（桌面端可用）', started);
+  }
   let url = (req.url || '').trim();
   if (!url) return responseFail('URL 为空', started);
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) url = 'http://' + url;
