@@ -81,13 +81,8 @@ jobs:
         with:
           workspaces: src-tauri
 
-      - name: 打包（只构建，发布交给最后的 release job）
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          projectPath: "."
-          args: ${{ matrix.args }}
+      - name: 打包（直接调 tauri CLI，本 job 不碰 Release）
+        run: npm run tauri -- build ${{ matrix.args }}
 
       - name: 上传安装包
         uses: actions/upload-artifact@v4
@@ -114,7 +109,7 @@ jobs:
         with:
           path: dist
 
-      - name: 发布 GitHub Release（更新说明来自 CHANGELOG；带 - 的 tag 标 prerelease）
+      - name: 发布 GitHub Release（说明来自 CHANGELOG；带 - 的 tag 标 prerelease）
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
@@ -122,15 +117,28 @@ jobs:
           set -euo pipefail
           mkdir -p out
           cp dist/release-notes/release-notes.md out/notes.md
-          find dist/bundles-* -type f -exec cp {} out/ \;
+          VER="${TAG#v}"
+          for f in $(find dist/bundles-* -type f \( -name '*.dmg' -o -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*.exe' -o -name '*.msi' -o -name '*.app.tar.gz' \)); do
+            base=$(basename "$f")
+            case "$base" in linuxdeploy*) continue ;; esac
+            if [ "$base" = "Pulse.app.tar.gz" ]; then
+              case "$f" in
+                dist/bundles-macos-aarch64/*) base="Pulse_${VER}_aarch64.app.tar.gz" ;;
+                dist/bundles-macos-x64/*) base="Pulse_${VER}_x64.app.tar.gz" ;;
+              esac
+            fi
+            cp "$f" "out/$base"
+          done
           ls -lh out
-          case "$TAG" in *-*) PRE=(--prerelease);; *) PRE=(--latest);; esac
+          PRE=()
+          case "$TAG" in *-*) PRE=(--prerelease);; esac
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release edit "$TAG" --title "Pulse $TAG" --notes-file out/notes.md "${PRE[@]}"
+            gh release edit "$TAG" --title "Pulse $TAG" --notes-file out/notes.md --draft=false "${PRE[@]}"
           else
             gh release create "$TAG" --title "Pulse $TAG" --notes-file out/notes.md "${PRE[@]}"
           fi
-          find out -type f ! -name notes.md -exec gh release upload "$TAG" {} --clobber \;
+          if [ ${#PRE[@]} -eq 0 ]; then gh release edit "$TAG" --latest >/dev/null 2>&1 || true; fi
+          find out -type f ! -name notes.md -print0 | xargs -0 -r -n 1 gh release upload "$TAG" --clobber
 
       - name: 发布 CLI 到 npm（配置了 NPM_TOKEN 才执行）
         env:
