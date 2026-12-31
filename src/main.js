@@ -38,7 +38,50 @@ const state = {
   expanded: new Set(),
   sideQuery: '',
   histQuery: '',
+  theme: 'auto',
 };
+
+// ---------------------------------------------------------------- 图标 & 主题
+
+const ICONS = {
+  pulse: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M2 13h4l2.2-6 3.4 11 2.8-8 1.8 3H22" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  collections: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h6l2 2h8v10H4z"/></svg>',
+  history: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+  braces: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4c-2 0-2 2-2 4s0 3-2 4c2 1 2 2 2 4s0 4 2 4M15 4c2 0 2 2 2 4s0 3 2 4c-2 1-2 2-2 4s0 4-2 4"/></svg>',
+  server: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="6" rx="2"/><rect x="3.5" y="13.5" width="17" height="6" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>',
+  gauge: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16a8 8 0 1 1 16 0"/><path d="M12 16l4-5"/></svg>',
+  wave: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h3l2-5 4 10 2-5h3"/></svg>',
+  gear: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14.2 3h-4l-.4 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1c.6.5 1.3.9 2 1.2l.4 2.7h4l.4-2.7c.7-.3 1.4-.7 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z"/></svg>',
+  sun: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2M12 19.5v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M2.5 12h2M19.5 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4"/></svg>',
+  moon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/></svg>',
+};
+
+function icon(name) {
+  return h('span', { class: 'ico', html: ICONS[name] || '' });
+}
+
+function readThemePref() {
+  try { return localStorage.getItem('pulse-theme') || 'auto'; } catch { return 'auto'; }
+}
+
+function applyTheme() {
+  const pref = state.theme && state.theme !== 'auto' ? state.theme : readThemePref();
+  const dark = pref === 'dark' || (pref === 'auto' && typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  if (els.themeBtn) {
+    els.themeBtn.innerHTML = '';
+    els.themeBtn.append(icon(dark ? 'sun' : 'moon'));
+  }
+}
+
+function toggleTheme() {
+  const cur = document.documentElement.dataset.theme === 'dark';
+  const next = cur ? 'light' : 'dark';
+  state.theme = next;
+  try { localStorage.setItem('pulse-theme', next); } catch { /* ignore */ }
+  applyTheme();
+  toast('已切换到' + (next === 'dark' ? '深色' : '浅色') + '主题');
+}
 
 // ---------------------------------------------------------------- 工具
 
@@ -90,35 +133,96 @@ function buildShell() {
   els.envSelect.addEventListener('change', () => {
     db.activeEnvId = els.envSelect.value || null;
     scheduleSave();
+    renderStatusbar();
     toast(db.activeEnvId ? '已切换到环境: ' + (db.environments.find((e) => e.id === db.activeEnvId)?.name || '') : '已关闭环境变量');
   });
 
-  els.topbar = h(
-    'header',
-    { class: 'topbar' },
-    h('div', { class: 'brand' },
-      h('span', { class: 'brand-mark' }, '🕊'),
-      h('span', { class: 'brand-name' }, '脉搏'),
-      h('span', { class: 'brand-sub' }, 'Pulse'),
-    ),
+  const railBtn = (act, title, ic, onclick) =>
+    h('button', { class: 'rail-btn', 'data-act': act, title, onclick }, icon(ic), h('span', { class: 'tip' }, title));
+
+  els.rail = h('aside', { class: 'rail' },
+    h('div', { class: 'brand', title: '脉搏 · Pulse' }, icon('pulse')),
+    h('button', { class: 'rail-btn side-tab' + (state.sidebarTab === 'collections' ? ' active' : ''), 'data-view': 'collections', title: '集合', onclick: () => setSidebarTab('collections') }, icon('collections'), h('span', { class: 'tip' }, '集合 Collections')),
+    h('button', { class: 'rail-btn side-tab' + (state.sidebarTab === 'history' ? ' active' : ''), 'data-view': 'history', title: '历史', onclick: () => setSidebarTab('history') }, icon('history'), h('span', { class: 'tip' }, '历史 History')),
+    railBtn('env', '变量 / 环境', 'braces', openEnvModal),
+    h('div', { class: 'rail-spacer' }),
+    railBtn('mock', 'Mock Server', 'server', openMockModal),
+    railBtn('load', '压测 Load Test', 'gauge', openLoadModal),
+    railBtn('ws', 'WebSocket', 'wave', openWsModal),
+    railBtn('settings', '设置 Settings', 'gear', openSettingsModal),
+  );
+
+  els.themeBtn = h('button', { class: 'top-btn theme-btn', title: '切换深色 / 浅色主题', onclick: toggleTheme });
+
+  els.crumbs = h('div', { class: 'crumbs' });
+  els.topbar = h('header', { class: 'topbar' },
+    els.crumbs,
     h('div', { class: 'topbar-spacer' }),
-    els.envSelect,
-    h('button', { class: 'btn btn-ghost', onclick: openLoadModal, title: '压测当前请求' }, '压测'),
-    h('button', { class: 'btn btn-ghost', onclick: openWsModal, title: 'WebSocket 客户端' }, 'WS'),
-    h('button', { class: 'btn btn-ghost', onclick: openEnvModal, title: '管理环境变量' }, '环境变量'),
-    h('button', { class: 'btn btn-ghost', onclick: openSettingsModal, title: '设置' }, '设置'),
+    h('div', { class: 'env-pill' }, h('span', { class: 'dot' }), els.envSelect),
+    els.themeBtn,
   );
 
   els.sidebar = h('aside', { class: 'sidebar' });
   els.tabsBar = h('div', { class: 'tabs-bar' });
   els.workspace = h('section', { class: 'workspace' });
+  els.statusbar = h('footer', { class: 'statusbar' });
 
   const app = document.getElementById('app');
   app.innerHTML = '';
   app.append(
-    els.topbar,
-    h('div', { class: 'main' }, els.sidebar, h('div', { class: 'right' }, els.tabsBar, els.workspace)),
+    els.rail,
+    els.sidebar,
+    h('div', { class: 'main-col' }, els.topbar, els.tabsBar, els.workspace, els.statusbar),
   );
+  applyTheme();
+}
+
+function setSidebarTab(tab) {
+  state.sidebarTab = tab;
+  renderSidebar();
+}
+
+function syncRail() {
+  if (!els.rail) return;
+  for (const btn of els.rail.querySelectorAll('.rail-btn[data-view]')) {
+    btn.classList.toggle('active', btn.dataset.view === state.sidebarTab);
+  }
+}
+
+function renderCrumbs() {
+  if (!els.crumbs) return;
+  els.crumbs.innerHTML = '';
+  const tab = activeTab();
+  if (!tab) {
+    els.crumbs.append(h('span', {}, '未打开请求'));
+    return;
+  }
+  const col = tab.collectionId ? db.collections.find((c) => c.id === tab.collectionId) : null;
+  const parts = [];
+  if (col) {
+    parts.push(h('span', {}, col.name), h('span', { class: 'sep' }, '/'));
+  }
+  parts.push(h('b', {}, tab.draft.name && tab.draft.name !== '未命名请求' ? tab.draft.name : (tab.draft.url || '新请求')));
+  els.crumbs.append(...parts);
+}
+
+function renderStatusbar() {
+  if (!els.statusbar) return;
+  const env = db.environments.find((e) => e.id === db.activeEnvId);
+  const tab = activeTab();
+  const totalReq = db.collections.reduce((a, c) => a + countRequests(c.items), 0);
+  els.statusbar.innerHTML = '';
+  const items = [
+    h('span', { class: 'sb-item' }, h('span', { class: 'pulse-dot' }), 'Pulse 在线'),
+    h('span', { class: 'sb-item' }, '环境：' + (env ? env.name : '无')),
+    h('span', { class: 'sb-item' }, `${db.collections.length} 个集合 · ${totalReq} 个请求`),
+    h('span', { class: 'sb-spacer' }),
+  ];
+  if (tab && tab.response && !tab.sending) {
+    items.push(h('span', { class: 'sb-item' }, `上次响应 ${tab.response.ok ? tab.response.status : '失败'} · ${tab.response.durationMs || 0} ms`));
+  }
+  items.push(h('span', { class: 'sb-item' }, 'v0.2.0'));
+  els.statusbar.append(...items);
 }
 
 function renderAll() {
@@ -126,6 +230,8 @@ function renderAll() {
   renderSidebar();
   renderTabs();
   renderWorkspace();
+  renderCrumbs();
+  renderStatusbar();
 }
 
 function renderEnvSelect() {
@@ -145,16 +251,26 @@ function methodBadge(m) {
 function renderSidebar() {
   const s = els.sidebar;
   s.innerHTML = '';
-  const bar = h(
-    'div',
-    { class: 'side-tabs' },
-    h('button', { class: 'side-tab' + (state.sidebarTab === 'collections' ? ' active' : ''), onclick: () => { state.sidebarTab = 'collections'; renderSidebar(); } }, '集合'),
-    h('button', { class: 'side-tab' + (state.sidebarTab === 'history' ? ' active' : ''), onclick: () => { state.sidebarTab = 'history'; renderSidebar(); } }, '历史'),
+  const isCol = state.sidebarTab === 'collections';
+  s.append(
+    h('div', { class: 'side-head' },
+      h('span', { class: 'side-title' }, isCol ? '集合' : '历史'),
+      isCol ? h('button', { class: 'icon-btn', title: '导入（Postman / OpenAPI / HAR / cURL / .env）', onclick: openImportModal }, '⇩') : null,
+      isCol ? h('button', { class: 'icon-btn', title: '新建集合', onclick: createCollection }, '＋') : null,
+    ),
   );
   const body = h('div', { class: 'side-body' });
-  if (state.sidebarTab === 'collections') renderCollections(body);
+  if (isCol) renderCollections(body);
   else renderHistory(body);
-  s.append(bar, body);
+  s.append(body, h('div', { class: 'side-foot' },
+    h('div', { class: 'side-actions' },
+      h('button', { class: 'btn btn-ghost side-add', title: '批量运行集合 / 导出测试报告 (Runner)', onclick: openRunnerModal }, '运行'),
+      h('button', { class: 'btn btn-ghost side-add', title: '本地 Mock Server（用示例响应起服务）', onclick: openMockModal }, 'Mock'),
+      h('button', { class: 'btn btn-ghost side-add', title: '定时监控（按间隔跑集合断言）', onclick: openMonitorModal }, '定时'),
+      h('button', { class: 'btn btn-ghost side-add', title: '导出为 Postman 集合 / 文档', onclick: openExportModal }, '导出'),
+    ),
+  ));
+  syncRail();
   // 搜索框重绘后保持焦点和光标位置
   const searchEl = s.querySelector('.side-search');
   if (searchEl && state.sidebarFocusSearch) {
@@ -212,16 +328,6 @@ function renderCollections(root) {
     root.append(colHead);
     if (open) renderItemList(root, col, col.items, 0);
   }
-  root.append(
-    h('div', { class: 'side-actions' },
-      h('button', { class: 'btn btn-ghost side-add', onclick: createCollection }, '＋ 新建集合'),
-      h('button', { class: 'btn btn-ghost side-add', title: '导入 Postman 集合 (JSON)', onclick: openImportModal }, '导入'),
-      h('button', { class: 'btn btn-ghost side-add', title: '导出为 Postman 集合 (JSON)', onclick: openExportModal }, '导出'),
-      h('button', { class: 'btn btn-ghost side-add', title: '批量运行集合 / 导出测试报告 (Runner)', onclick: openRunnerModal }, '运行'),
-      h('button', { class: 'btn btn-ghost side-add', title: '本地 Mock Server（用示例响应起服务）', onclick: openMockModal }, 'Mock'),
-      h('button', { class: 'btn btn-ghost side-add', title: '定时监控（按间隔跑集合断言）', onclick: openMonitorModal }, '定时'),
-    ),
-  );
 }
 
 function subtreeHasArray(node, arr) {
@@ -779,6 +885,8 @@ function renderTabs() {
     );
   }
   els.tabsBar.append(h('button', { class: 'tab-add', title: '新建请求 (⌘T)', onclick: () => newTab() }, '＋'));
+  renderCrumbs();
+  renderStatusbar();
 }
 
 // ---------------------------------------------------------------- 工作区
@@ -827,12 +935,19 @@ function renderRequestBar(tab) {
     if (e.key === 'Enter') { e.preventDefault(); sendActive(); }
   });
 
-  const sendBtn = h('button', { class: 'btn btn-primary send-btn', onclick: sendActive, title: '发送 (⌘/Ctrl + Enter)' }, tab.sending ? '发送中…' : '发送');
+  const sendBtn = h('button', { class: 'btn btn-primary send-btn', onclick: sendActive, title: '发送 (⌘/Ctrl + Enter)' },
+    tab.sending ? '发送中…' : '发送',
+    tab.sending ? null : h('kbd', {}, '⌘↵'),
+  );
   if (tab.sending) sendBtn.disabled = true;
 
   const saveBtn = h('button', { class: 'btn save-btn', onclick: saveCurrent, title: '保存到集合 (⌘/Ctrl + S)' }, tab.requestId ? '保存' : '保存到集合');
 
-  return h('div', { class: 'request-bar' }, methodSel, urlInput, sendBtn, saveBtn,
+  return h('div', { class: 'request-bar' },
+    methodSel,
+    h('div', { class: 'url-box' }, urlInput),
+    saveBtn,
+    sendBtn,
     h('button', { class: 'btn btn-ghost code-btn', title: '生成代码 (cURL / JS / Python / Java / Go)', onclick: () => openCodeModal(tab) }, '代码'),
   );
 }
@@ -1387,6 +1502,7 @@ function refreshResponse(tab) {
   if (!pane) return;
   pane.innerHTML = '';
   pane.append(renderResponse(tab));
+  renderStatusbar();
 }
 
 // ---------------------------------------------------------------- 响应面板

@@ -99,7 +99,7 @@ console.error = (...a) => { errors.push(a.join(' ')); origErr(...a); };
   check('集合下出现 1 个请求项 (示例+1)', d.querySelectorAll('.req-item').length === 3);
 
   // 导入 Postman 集合（通过 UI 粘贴 JSON）
-  const importBtn = [...d.querySelectorAll('.side-actions .btn')].find((b) => b.textContent === '导入');
+  const importBtn = d.querySelector('.side-head .icon-btn[title^="导入"]');
   check('有导入按钮', !!importBtn);
   importBtn.click();
   await new Promise((r) => setTimeout(r, 30));
@@ -235,7 +235,7 @@ pm.test('返回 hello', () => pm.expect(pm.response.json().hello).to.equal('worl
   check('拖拽后 DOM 里嵌套显示', d.querySelectorAll('.req-item').length === 5);
 
   // ---- .env 导入 ----
-  [...d.querySelectorAll('.side-actions .btn')].find((b) => b.textContent === '导入').click();
+  d.querySelector('.side-head .icon-btn[title^="导入"]').click();
   await new Promise((r) => setTimeout(r, 30));
   const envTa = d.querySelector('.modal-card textarea');
   envTa.value = '# 注释\nAPI_HOST=https://x.com\nexport API_KEY="abc123"\n';
@@ -291,7 +291,7 @@ pm.test('返回 hello', () => pm.expect(pm.response.json().hello).to.equal('worl
   d.querySelector('.modal-head .icon-btn').click();
 
   // ---- WebSocket 弹窗 ----
-  const wsBtn = [...d.querySelectorAll('.topbar .btn')].find((b) => b.textContent === 'WS');
+  const wsBtn = d.querySelector('.rail-btn[data-act="ws"]');
   check('顶栏有 WS 按钮', !!wsBtn);
   wsBtn.click();
   await new Promise((r) => setTimeout(r, 30));
@@ -326,7 +326,7 @@ pm.test('返回 hello', () => pm.expect(pm.response.json().hello).to.equal('worl
   d.querySelectorAll('.side-tab')[0].click();
 
   // ---- 压测 ----
-  const loadBtn = [...d.querySelectorAll('.topbar .btn')].find((b) => b.textContent === '压测');
+  const loadBtn = d.querySelector('.rail-btn[data-act="load"]');
   check('顶栏有 压测 按钮', !!loadBtn);
   loadBtn.click();
   await new Promise((r) => setTimeout(r, 40));

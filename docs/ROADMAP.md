@@ -148,3 +148,4 @@
 - ✅ 版本 0.2.0：补齐 CHANGELOG.md、README 功能清单、打包发布
 - ✅ 打包发布：`cargo tauri build` 出 Pulse.app + `dist/Pulse_0.2.0_aarch64.dmg`（release: lto+opt-s，离线构建）
 - ✅ 压测（顶栏「压测」）：对当前标签页请求做负载测试；参数 并发/持续秒/总次数/间隔；实时 KPI（已发/成功/失败/RPS/平均/P95/P99/最大）+ 状态码/错误分布；停止；导出 JSON/HTML 报告；`src/loadtest.js` 纯函数 + `tests/load.test.mjs`
+- ✅ UI 重设计落地（新三栏布局：图标栏 + 集合侧栏 + 工作区；深/浅双主题，`html[data-theme]` 切换，localStorage 记住选择；预览壳 `design/preview-live.html` + 设计稿 `design/ui-mockup*.html`）

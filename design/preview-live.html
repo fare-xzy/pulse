@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Pulse 设计预览（真实界面 + 假数据）</title>
+<link rel="stylesheet" href="../src/styles.css" />
+</head>
+<body>
+<div id="app"></div>
+<div id="modal-root"></div>
+<div id="toast-root"></div>
+<script>
+  // 纯浏览器预览桩：不依赖 Tauri 运行时
+  const req = (id, name, method, url, extra) => Object.assign({
+    kind: 'request', id, name, method, url, params: [], headers: [], bodyMode: 'none', bodyText: '',
+    bodyForm: [], bodyMultipart: [], bodyFile: '', graphqlQuery: '', graphqlVariables: '',
+    auth: { type: 'none', token: '', username: '', password: '' }, preRequestScript: '', testScript: '', examples: [],
+  }, extra || {});
+
+  const seed = {
+    collections: [
+      { id: 'c1', name: '用户服务', items: [
+        req('r1', '获取用户列表', 'GET', '{{base_url}}/api/v1/users?page=1&size=20', {
+          params: [{ key: 'page', value: '1', enabled: true }, { key: 'size', value: '20', enabled: true }],
+          headers: [{ key: 'Accept', value: 'application/json', enabled: true }],
+          auth: { type: 'bearer', token: '{{token}}' },
+          testScript: "pm.test('状态码 200', () => pm.response.to.have.status(200));\npm.test('返回数据', () => pm.expect(pm.response.json().data.items.length).to.be.above(0));",
+        }),
+        req('r2', '创建用户', 'POST', '{{base_url}}/api/v1/users', {
+          bodyMode: 'json', bodyText: '{\n  "name": "{{$randomFirstName}}",\n  "role": "admin"\n}',
+        }),
+        req('r3', '更新用户', 'PUT', '{{base_url}}/api/v1/users/1001'),
+        req('r4', '删除用户', 'DELETE', '{{base_url}}/api/v1/users/1001'),
+      ] },
+      { id: 'c2', name: '订单', items: [
+        { kind: 'folder', id: 'f1', name: '订单组', items: [
+          req('r5', '订单列表', 'GET', '{{base_url}}/api/v1/orders'),
+          req('r6', '下单（GraphQL）', 'POST', '{{base_url}}/graphql', { bodyMode: 'graphql', graphqlQuery: 'query { orders { id } }' }),
+          req('r7', '改地址', 'PATCH', '{{base_url}}/api/v1/orders/9981'),
+        ] },
+      ] },
+    ],
+    environments: [
+      { id: 'e1', name: '本地环境', vars: [{ key: 'base_url', value: 'http://127.0.0.1:8080', enabled: true }, { key: 'token', value: 'demo-token', enabled: true }] },
+      { id: 'e2', name: '测试环境', vars: [{ key: 'base_url', value: 'https://test.api.example.com', enabled: true }] },
+    ],
+    globals: [],
+    activeEnvId: 'e1',
+    history: [
+      { id: 'h1', ts: Date.now() - 60000, method: 'GET', url: 'http://127.0.0.1:8080/api/v1/users?page=1&size=20', status: 200, ok: true, durationMs: 128 },
+      { id: 'h2', ts: Date.now() - 180000, method: 'POST', url: 'http://127.0.0.1:8080/api/v1/users', status: 201, ok: true, durationMs: 96 },
+      { id: 'h3', ts: Date.now() - 300000, method: 'GET', url: 'http://127.0.0.1:8080/api/v1/orders/9981', status: 404, ok: true, durationMs: 42 },
+    ],
+    cookies: [],
+    monitors: [],
+    runHistory: {},
+    settings: { timeoutMs: 60000, followRedirects: true, verifyTls: true, proxy: '', clientCert: '', clientKey: '', caCert: '' },
+  };
+
+  const sampleResponse = {
+    ok: true, status: 200, statusText: 'OK', durationMs: 128, sizeBytes: 1432,
+    contentType: 'application/json; charset=utf-8',
+    headers: [['content-type', 'application/json; charset=utf-8'], ['content-length', '1432'], ['x-request-id', 'a3f1-9c2e-77b0']],
+    bodyText: JSON.stringify({ code: 0, message: 'ok', data: { total: 128, page: 1, items: [
+      { id: 1001, name: '张伟', role: 'admin' },
+      { id: 1002, name: '李娜', role: 'user' },
+    ] } }, null, 2),
+    bodyBase64: '', isText: true, finalUrl: 'http://127.0.0.1:8080/api/v1/users?page=1&size=20', error: null,
+  };
+
+  window.__TAURI__ = {
+    core: {
+      invoke: async (cmd) => {
+        if (cmd === 'store_load') return JSON.stringify(seed);
+        if (cmd === 'store_save') return null;
+        if (cmd === 'send_request') return sampleResponse;
+        if (cmd === 'data_file_path') return '/tmp/pulse-data.json';
+        if (cmd === 'mock_status') return { running: false };
+        if (cmd === 'oauth2_token') return { ok: false, error: 'preview stub' };
+        if (cmd === 'ws_poll') return { events: [], closed: true };
+        return null;
+      },
+    },
+    clipboardManager: { writeText: async () => {} },
+    dialog: { open: async () => null, save: async () => null },
+  };
+</script>
+<script type="module" src="../src/main.js"></script>
+</body>
+</html>

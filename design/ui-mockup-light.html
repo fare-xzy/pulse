@@ -1,0 +1,808 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>脉搏 Pulse · 明亮风格 Demo</title>
+<style>
+  :root {
+    --bg: #f1f4f8;
+    --panel: #ffffff;
+    --panel-2: #f6f8fb;
+    --elev: #eef2f7;
+    --line: #e3e8ef;
+    --line-soft: #edf1f6;
+    --text: #0f172a;
+    --text-2: #33415a;
+    --muted: #64748b;
+    --dim: #9aa7b8;
+    --accent: #0fae86;
+    --accent-2: #1aa6dc;
+    --accent-soft: rgba(15, 174, 134, 0.1);
+    --accent-line: rgba(15, 174, 134, 0.38);
+    --blue: #2563eb;
+    --green: #059669;
+    --amber: #b45309;
+    --red: #dc2626;
+    --violet: #7c3aed;
+    --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+    --radius: 10px;
+    --radius-sm: 7px;
+    --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+    --shadow-md: 0 6px 20px -12px rgba(15, 23, 42, 0.18), 0 1px 2px rgba(15, 23, 42, 0.04);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font-family: var(--sans);
+    font-size: 13px;
+    color: var(--text);
+    background:
+      radial-gradient(900px 460px at 10% -12%, #d9f6ec 0%, rgba(217, 246, 236, 0) 62%),
+      radial-gradient(820px 460px at 100% -4%, #dceefb 0%, rgba(220, 238, 251, 0) 58%),
+      var(--bg);
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+    user-select: none;
+  }
+  button { font-family: inherit; font-size: inherit; color: inherit; background: none; border: none; cursor: pointer; padding: 0; }
+  input, textarea, select { font-family: inherit; font-size: inherit; color: var(--text); background: none; border: none; outline: none; }
+  input::placeholder, textarea::placeholder { color: var(--dim); }
+
+  .app { height: 100vh; display: grid; grid-template-columns: 54px 270px minmax(0, 1fr); }
+
+  /* ---------- 图标栏（白） ---------- */
+  .rail {
+    display: flex; flex-direction: column; align-items: center;
+    padding: 12px 0 10px; gap: 6px;
+    background: var(--panel);
+    border-right: 1px solid var(--line);
+  }
+  .brand {
+    width: 34px; height: 34px; border-radius: 10px;
+    display: grid; place-items: center; margin-bottom: 10px;
+    background: linear-gradient(145deg, #e6fbf3, #e2f4fd);
+    border: 1px solid #bfeede;
+    box-shadow: 0 2px 8px -2px rgba(15, 174, 134, 0.25);
+  }
+  .rail-btn {
+    width: 36px; height: 36px; border-radius: 10px;
+    display: grid; place-items: center;
+    color: var(--muted);
+    transition: background 0.12s, color 0.12s;
+    position: relative;
+  }
+  .rail-btn:hover { background: var(--panel-2); color: var(--text); }
+  .rail-btn.active { background: var(--accent-soft); color: var(--accent); }
+  .rail-btn.active::before {
+    content: ""; position: absolute; left: -9px; top: 9px; bottom: 9px; width: 2.5px;
+    border-radius: 2px; background: var(--accent);
+  }
+  .rail-btn .tip {
+    position: absolute; left: 44px; top: 50%; transform: translateY(-50%) translateX(-4px);
+    background: #1e293b; color: #fff;
+    padding: 3px 8px; border-radius: 6px; font-size: 11.5px; white-space: nowrap;
+    opacity: 0; pointer-events: none; transition: opacity 0.12s, transform 0.12s; z-index: 30;
+    box-shadow: var(--shadow-sm);
+  }
+  .rail-btn:hover .tip { opacity: 1; transform: translateY(-50%) translateX(0); }
+  .rail-spacer { flex: 1; }
+
+  /* ---------- 侧栏（白） ---------- */
+  .side {
+    display: flex; flex-direction: column; min-height: 0;
+    background: var(--panel);
+    border-right: 1px solid var(--line);
+  }
+  .side-head { padding: 14px 12px 8px; display: flex; align-items: center; gap: 8px; }
+  .side-title { font-size: 12px; font-weight: 700; letter-spacing: 0.1em; color: var(--muted); text-transform: uppercase; flex: 1; }
+  .icon-btn { width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; color: var(--muted); }
+  .icon-btn:hover { background: var(--elev); color: var(--text); }
+
+  .side-search { padding: 0 12px 8px; }
+  .side-search .box {
+    display: flex; align-items: center; gap: 7px;
+    height: 30px; padding: 0 9px;
+    background: var(--panel-2); border: 1px solid var(--line-soft); border-radius: 8px;
+    color: var(--dim);
+  }
+  .side-search .box:focus-within { border-color: var(--accent-line); background: #fff; box-shadow: 0 0 0 3px var(--accent-soft); }
+  .side-search input { flex: 1; font-size: 12.5px; }
+  .side-search kbd {
+    font-family: var(--mono); font-size: 10px; color: var(--dim);
+    border: 1px solid var(--line); border-radius: 4px; padding: 1px 4px; background: #fff;
+  }
+
+  .tree { flex: 1; overflow: auto; padding: 2px 8px 10px; }
+  .tree-item {
+    display: flex; align-items: center; gap: 8px;
+    height: 30px; padding: 0 8px; border-radius: 8px;
+    color: var(--text-2); cursor: pointer; position: relative;
+  }
+  .tree-item:hover { background: var(--panel-2); }
+  .tree-item.folder { color: var(--text); font-weight: 600; margin-top: 6px; }
+  .tree-item.nested { padding-left: 22px; }
+  .tree-item.active {
+    background: linear-gradient(90deg, var(--accent-soft), rgba(15, 174, 134, 0) 88%);
+    color: var(--text); font-weight: 600;
+  }
+  .tree-item.active::before {
+    content: ""; position: absolute; left: 0; top: 7px; bottom: 7px; width: 2.5px;
+    border-radius: 2px; background: var(--accent);
+  }
+  .tree-item .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tree-item .more { opacity: 0; color: var(--dim); }
+  .tree-item:hover .more { opacity: 1; }
+  .caret { width: 10px; color: var(--dim); font-size: 10px; }
+  .count { font-size: 11px; color: var(--dim); font-family: var(--mono); }
+
+  .method {
+    font-family: var(--mono); font-size: 10px; font-weight: 800; letter-spacing: 0.02em;
+    min-width: 40px; text-align: center; padding: 2px 0; border-radius: 5px;
+  }
+  .m-get { color: var(--blue); background: #e8f0fe; }
+  .m-post { color: var(--green); background: #e3f8ef; }
+  .m-put { color: var(--amber); background: #fdf1dd; }
+  .m-patch { color: var(--violet); background: #f1ebfe; }
+  .m-del { color: var(--red); background: #fdeaea; }
+
+  .side-foot { padding: 10px 12px; border-top: 1px solid var(--line-soft); display: flex; gap: 6px; background: #fbfcfe; }
+  .chip {
+    flex: 1; height: 28px; border-radius: 8px;
+    display: flex; align-items: center; justify-content: center; gap: 5px;
+    background: #fff; border: 1px solid var(--line);
+    color: var(--muted); font-size: 12px;
+  }
+  .chip:hover { color: var(--text); border-color: #cfd8e3; background: var(--panel-2); box-shadow: var(--shadow-sm); }
+
+  /* ---------- 主区 ---------- */
+  .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); }
+
+  .topbar {
+    height: 48px; display: flex; align-items: center; gap: 8px; padding: 0 14px;
+    border-bottom: 1px solid var(--line);
+    background: linear-gradient(180deg, #ffffff, #fcfdfe);
+  }
+  .crumbs { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
+  .crumbs b { color: var(--text); font-weight: 650; }
+  .crumbs .sep { color: #c3cdd9; }
+  .topbar-spacer { flex: 1; }
+  .env-pill {
+    display: flex; align-items: center; gap: 7px;
+    height: 28px; padding: 0 10px; border-radius: 8px;
+    background: var(--panel-2); border: 1px solid var(--line);
+    color: var(--text-2); font-size: 12.5px;
+  }
+  .env-pill:hover { border-color: #cfd8e3; background: #fff; box-shadow: var(--shadow-sm); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px rgba(15, 174, 134, 0.14); }
+  .top-btn {
+    height: 28px; padding: 0 9px; border-radius: 8px; display: flex; align-items: center; gap: 6px;
+    color: var(--muted); font-size: 12.5px;
+  }
+  .top-btn:hover { background: var(--elev); color: var(--text); }
+  .top-btn.on { color: var(--accent); background: var(--accent-soft); }
+
+  .tabs { height: 42px; display: flex; align-items: center; gap: 4px; padding: 0 12px; border-bottom: 1px solid var(--line); background: #fafbfd; overflow-x: auto; }
+  .tab {
+    display: flex; align-items: center; gap: 7px; height: 30px; padding: 0 9px 0 7px; border-radius: 8px;
+    color: var(--muted); font-size: 12.5px; white-space: nowrap; position: relative;
+    border: 1px solid transparent;
+  }
+  .tab:hover { background: #fff; color: var(--text-2); border-color: var(--line-soft); }
+  .tab.active { background: #fff; color: var(--text); border-color: var(--line); box-shadow: var(--shadow-sm); font-weight: 600; }
+  .tab .dirty { width: 5px; height: 5px; border-radius: 50%; background: var(--amber); }
+  .tab .x { opacity: 0; color: var(--dim); font-size: 11px; padding: 0 2px; }
+  .tab:hover .x, .tab.active .x { opacity: 1; }
+  .tab-add { width: 28px; height: 28px; border-radius: 8px; color: var(--muted); display: grid; place-items: center; font-size: 16px; }
+  .tab-add:hover { background: #fff; color: var(--text); border: 1px solid var(--line-soft); }
+
+  /* ---------- 请求区 ---------- */
+  .request { flex: 0 0 45%; display: flex; flex-direction: column; min-height: 0; background: #fff; }
+  .url-row { display: flex; align-items: center; gap: 8px; padding: 12px 14px 10px; }
+  .method-select {
+    display: flex; align-items: center; gap: 6px;
+    height: 38px; padding: 0 10px 0 12px; border-radius: var(--radius);
+    font-family: var(--mono); font-weight: 800; font-size: 12.5px;
+    background: #e8f0fe; color: var(--blue);
+    border: 1px solid #cbdcfb;
+  }
+  .url-box {
+    flex: 1; display: flex; align-items: center; gap: 0;
+    height: 38px; padding: 0 12px; border-radius: var(--radius);
+    background: #fff; border: 1px solid #d7dee8;
+    font-family: var(--mono); font-size: 13px;
+    box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.04);
+  }
+  .url-box:focus-within { border-color: var(--accent-line); box-shadow: 0 0 0 3px rgba(15, 174, 134, 0.14); }
+  .url-box input { flex: 1; font-family: var(--mono); font-size: 13px; }
+  .var { color: #0b7a5f; background: #e3f8f1; border: 1px solid #b7ebd9; border-radius: 5px; padding: 1px 5px; margin: 0 1px; font-family: var(--mono); font-size: 12px; }
+  .url-q { color: var(--muted); }
+  .send-btn {
+    height: 38px; padding: 0 14px 0 16px; border-radius: var(--radius);
+    display: flex; align-items: center; gap: 8px;
+    background: linear-gradient(135deg, #0fae86, #1aa6dc);
+    color: #fff; font-weight: 700; font-size: 13px;
+    box-shadow: 0 8px 18px -10px rgba(15, 174, 134, 0.55), 0 1px 2px rgba(15, 174, 134, 0.25);
+  }
+  .send-btn:hover { filter: brightness(1.04); }
+  .send-btn kbd { font-family: var(--mono); font-size: 10.5px; background: rgba(255, 255, 255, 0.22); border-radius: 4px; padding: 2px 5px; font-weight: 600; }
+  .save-btn { width: 38px; height: 38px; border-radius: var(--radius); border: 1px solid var(--line); color: var(--muted); display: grid; place-items: center; background: #fff; }
+  .save-btn:hover { color: var(--text); border-color: #cfd8e3; background: var(--panel-2); }
+
+  .sub-tabs { display: flex; align-items: center; gap: 2px; padding: 0 14px; border-bottom: 1px solid var(--line-soft); }
+  .sub-tab {
+    height: 34px; padding: 0 11px; font-size: 12.5px; color: var(--muted);
+    border-bottom: 2px solid transparent; margin-bottom: -1px;
+    display: flex; align-items: center; gap: 5px;
+  }
+  .sub-tab:hover { color: var(--text-2); }
+  .sub-tab.active { color: var(--text); border-bottom-color: var(--accent); font-weight: 650; }
+  .sub-tab .badge { font-family: var(--mono); font-size: 10.5px; color: var(--muted); background: var(--panel-2); border: 1px solid var(--line-soft); padding: 1px 5px; border-radius: 5px; }
+  .sub-tab.active .badge { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
+  .sub-tab .dotmark { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+
+  .pane { flex: 1 1 0; min-height: 0; overflow: auto; padding: 10px 14px 12px; }
+  .pane[hidden] { display: none; }
+
+  .kv-head { display: grid; grid-template-columns: 26px 1fr 1.5fr 28px; gap: 8px; padding: 0 2px 6px; font-size: 11px; color: var(--dim); }
+  .kv-row { display: grid; grid-template-columns: 26px 1fr 1.5fr 28px; gap: 8px; align-items: center; padding: 2px 0; }
+  .kv-row input[type="text"], .kv-cell {
+    height: 30px; padding: 0 9px; border-radius: 7px;
+    background: var(--panel-2); border: 1px solid var(--line-soft);
+    font-family: var(--mono); font-size: 12px; color: var(--text-2);
+    display: flex; align-items: center;
+  }
+  .kv-row .del { color: var(--dim); opacity: 0; }
+  .kv-row:hover .del { opacity: 1; }
+  .cbx { width: 16px; height: 16px; border-radius: 5px; background: var(--accent); display: grid; place-items: center; color: #fff; font-size: 10px; font-weight: 900; }
+  .cbx.off { background: #fff; border: 1px solid var(--line); color: transparent; }
+  .add-line { margin-top: 6px; display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; padding: 5px 8px; border-radius: 7px; border: 1px dashed var(--line); }
+  .add-line:hover { color: var(--text); border-color: var(--dim); background: var(--panel-2); }
+
+  /* ---------- 分隔条 ---------- */
+  .splitter { height: 8px; background: #eef1f6; border-top: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft); position: relative; }
+  .splitter::after {
+    content: ""; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    width: 36px; height: 4px; border-radius: 3px; background: #cfd8e3;
+  }
+
+  /* ---------- 响应区 ---------- */
+  .response { flex: 1 1 0; display: flex; flex-direction: column; min-height: 0; background: #fff; }
+  .resp-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px 8px; }
+  .status-pill {
+    display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 8px;
+    font-family: var(--mono); font-weight: 800; font-size: 12px;
+    background: #e3f8ef; color: var(--green); border: 1px solid #a9e6cd;
+  }
+  .metric { display: flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .metric b { color: var(--text-2); font-weight: 650; }
+  .resp-tools { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+  .ghost-btn { height: 26px; padding: 0 8px; border-radius: 7px; display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; }
+  .ghost-btn:hover { background: var(--panel-2); color: var(--text); }
+  .find { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; border-radius: 7px; background: var(--panel-2); border: 1px solid var(--line-soft); color: var(--dim); }
+  .find input { width: 96px; font-size: 12px; }
+
+  .resp-tabs { display: flex; align-items: center; gap: 2px; padding: 0 14px; border-bottom: 1px solid var(--line-soft); }
+  .resp-body { flex: 1 1 0; min-height: 0; overflow: auto; }
+  .resp-body[hidden] { display: none; }
+
+  .tests { padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; }
+  .test-line { display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--line-soft); }
+  .test-line .ok {
+    width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center;
+    background: #d6f5e8; color: var(--green); font-size: 10px; font-weight: 800;
+  }
+  .test-line .tname { flex: 1; color: var(--text-2); }
+  .test-line .tms { font-family: var(--mono); font-size: 11px; color: var(--dim); }
+  .log-title { padding: 8px 14px 0; font-size: 11px; color: var(--dim); letter-spacing: 0.04em; text-transform: uppercase; }
+
+  .json { padding: 8px 0 16px; font-family: var(--mono); font-size: 12.5px; line-height: 1.75; }
+  .jline { display: flex; }
+  .jline:hover { background: #f4f8fc; }
+  .ln { flex: 0 0 44px; text-align: right; padding-right: 14px; color: #b9c4d2; user-select: none; }
+  .jt { white-space: pre; }
+  .jk { color: #1d4ed8; } .js { color: #047857; } .jn { color: #b45309; } .jb { color: #7c3aed; } .jp { color: #94a3b8; }
+
+  .statusbar {
+    height: 28px; display: flex; align-items: center; gap: 14px; padding: 0 14px;
+    border-top: 1px solid var(--line); font-size: 11.5px; color: var(--dim);
+    background: #fafbfd;
+  }
+  .statusbar .sb-item { display: flex; align-items: center; gap: 6px; }
+  .statusbar .sb-spacer { flex: 1; }
+  .pulse-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px rgba(15, 174, 134, 0.16); }
+
+  .hist-list { display: flex; flex-direction: column; gap: 2px; }
+  .hist-item { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 8px; cursor: pointer; }
+  .hist-item:hover { background: var(--panel-2); }
+  .hist-item .hu { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); font-family: var(--mono); font-size: 11.5px; }
+  .hist-item .hs { font-family: var(--mono); font-size: 11px; }
+  .hs.ok { color: var(--green); } .hs.bad { color: var(--red); }
+
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-thumb { background: #d2dae4; border-radius: 6px; border: 3px solid transparent; background-clip: content-box; }
+  ::-webkit-scrollbar-thumb:hover { background: #aab7c6; background-clip: content-box; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- 图标栏 -->
+  <aside class="rail">
+    <div class="brand" title="脉搏 Pulse">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M2 13h4l2.2-6 3.4 11 2.8-8 1.8 3H22" stroke="#0fae86" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </div>
+    <button class="rail-btn active" data-view="collections" title="集合">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h6l2 2h8v10H4z"/></svg>
+      <span class="tip">集合 Collections</span>
+    </button>
+    <button class="rail-btn" data-view="history" title="历史">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
+      <span class="tip">历史 History</span>
+    </button>
+    <button class="rail-btn" data-view="env" title="变量">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4c-2 0-2 2-2 4s0 3-2 4c2 1 2 2 2 4s0 4 2 4M15 4c2 0 2 2 2 4s0 3 2 4c-2 1-2 2-2 4s0 4-2 4"/></svg>
+      <span class="tip">变量 Variables</span>
+    </button>
+    <div class="rail-spacer"></div>
+    <button class="rail-btn" onclick="flash('Mock Server（设计稿）')" title="Mock">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="6" rx="2"/><rect x="3.5" y="13.5" width="17" height="6" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>
+      <span class="tip">Mock Server</span>
+    </button>
+    <button class="rail-btn" onclick="flash('压测（设计稿）')" title="压测">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16a8 8 0 1 1 16 0"/><path d="M12 16l4-5"/></svg>
+      <span class="tip">压测 Load Test</span>
+    </button>
+    <button class="rail-btn" onclick="flash('WebSocket（设计稿）')" title="WebSocket">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h3l2-5 4 10 2-5h3"/></svg>
+      <span class="tip">WebSocket</span>
+    </button>
+    <button class="rail-btn" onclick="flash('设置（设计稿）')" title="设置">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3 1a7 7 0 0 0-2-1.2L14.2 3h-4l-.4 2.7a7 7 0 0 0-2 1.2l-2.3-1-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-1c.6.5 1.3.9 2 1.2l.4 2.7h4l.4-2.7c.7-.3 1.4-.7 2-1.2l2.3 1 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z"/></svg>
+      <span class="tip">设置 Settings</span>
+    </button>
+  </aside>
+
+  <!-- 侧栏 -->
+  <aside class="side">
+    <div class="side-head">
+      <span class="side-title" id="sideTitle">集合</span>
+      <button class="icon-btn" title="导入（Postman / OpenAPI / HAR / cURL）" onclick="flash('导入')">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 19h14"/></svg>
+      </button>
+      <button class="icon-btn" title="新建集合" onclick="flash('新建集合')">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
+    </div>
+    <div class="side-search">
+      <div class="box">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+        <input placeholder="搜索请求…" />
+        <kbd>⌘K</kbd>
+      </div>
+    </div>
+
+    <!-- 集合树 -->
+    <div class="tree" id="treeCollections">
+      <div class="tree-item folder">
+        <span class="caret">▾</span>
+        <span class="name">用户服务</span>
+        <span class="count">4</span>
+      </div>
+      <div class="tree-item nested active">
+        <span class="method m-get">GET</span>
+        <span class="name">获取用户列表</span>
+        <span class="more">⋯</span>
+      </div>
+      <div class="tree-item nested">
+        <span class="method m-post">POST</span>
+        <span class="name">创建用户</span>
+        <span class="more">⋯</span>
+      </div>
+      <div class="tree-item nested">
+        <span class="method m-put">PUT</span>
+        <span class="name">更新用户</span>
+        <span class="more">⋯</span>
+      </div>
+      <div class="tree-item nested">
+        <span class="method m-del">DEL</span>
+        <span class="name">删除用户</span>
+        <span class="more">⋯</span>
+      </div>
+
+      <div class="tree-item folder">
+        <span class="caret">▾</span>
+        <span class="name">订单</span>
+        <span class="count">3</span>
+      </div>
+      <div class="tree-item nested">
+        <span class="method m-get">GET</span>
+        <span class="name">订单列表</span>
+        <span class="more">⋯</span>
+      </div>
+      <div class="tree-item nested">
+        <span class="method m-post">POST</span>
+        <span class="name">下单（GraphQL）</span>
+        <span class="more">⋯</span>
+      </div>
+      <div class="tree-item nested">
+        <span class="method m-patch">PATCH</span>
+        <span class="name">改地址</span>
+        <span class="more">⋯</span>
+      </div>
+
+      <div class="tree-item folder">
+        <span class="caret">▸</span>
+        <span class="name">基础</span>
+        <span class="count">2</span>
+      </div>
+    </div>
+
+    <!-- 历史 -->
+    <div class="tree hist-view" id="treeHistory" hidden>
+      <div class="hist-list">
+        <div class="hist-item">
+          <span class="method m-get">GET</span>
+          <span class="hu">http://127.0.0.1:8080/api/v1/users?page=1&amp;size=20</span>
+          <span class="hs ok">200</span>
+        </div>
+        <div class="hist-item">
+          <span class="method m-post">POST</span>
+          <span class="hu">http://127.0.0.1:8080/api/v1/users</span>
+          <span class="hs ok">201</span>
+        </div>
+        <div class="hist-item">
+          <span class="method m-get">GET</span>
+          <span class="hu">http://127.0.0.1:8080/api/v1/orders/9981</span>
+          <span class="hs bad">404</span>
+        </div>
+        <div class="hist-item">
+          <span class="method m-post">POST</span>
+          <span class="hu">http://127.0.0.1:8080/graphql</span>
+          <span class="hs ok">200</span>
+        </div>
+        <div class="hist-item">
+          <span class="method m-get">GET</span>
+          <span class="hu">http://127.0.0.1:8080/health</span>
+          <span class="hs ok">200</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="side-foot">
+      <button class="chip" onclick="flash('Collection Runner（设计稿）')">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+        运行
+      </button>
+      <button class="chip" onclick="flash('定时监控（设计稿）')">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>
+        定时
+      </button>
+      <button class="chip" onclick="flash('导出（设计稿）')">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 19V8m0 0l-4 4m4-4l4 4M5 4h14"/></svg>
+        导出
+      </button>
+    </div>
+  </aside>
+
+  <!-- 主区 -->
+  <main class="main">
+    <header class="topbar">
+      <div class="crumbs">
+        <span>示例</span><span class="sep">/</span><span>用户服务</span><span class="sep">/</span><b>获取用户列表</b>
+      </div>
+      <div class="topbar-spacer"></div>
+      <button class="env-pill"><span class="dot"></span>本地环境 <span style="color:var(--dim)">▾</span></button>
+      <button class="top-btn" onclick="flash('全局搜索 (⌘K)')">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+      </button>
+      <button class="top-btn" id="themeBtn" onclick="toggleTheme()">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2M12 19.5v2M4.2 4.2l1.4 1.4M18.4 18.4l1.4 1.4M2.5 12h2M19.5 12h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4"/></svg>
+      </button>
+    </header>
+
+    <div class="tabs">
+      <div class="tab active">
+        <span class="method m-get">GET</span>
+        <span>获取用户列表</span>
+        <span class="dirty"></span>
+        <span class="x">✕</span>
+      </div>
+      <div class="tab">
+        <span class="method m-post">POST</span>
+        <span>创建用户</span>
+        <span class="x">✕</span>
+      </div>
+      <div class="tab">
+        <span class="method m-get">GET</span>
+        <span>健康检查</span>
+        <span class="x">✕</span>
+      </div>
+      <button class="tab-add">＋</button>
+    </div>
+
+    <!-- 请求区 -->
+    <section class="request">
+      <div class="url-row">
+        <button class="method-select">
+          GET
+          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M6 9l6 6 6-6"/></svg>
+        </button>
+        <div class="url-box">
+          <span class="var">{{base_url}}</span>
+          <span>/api/v1/users</span>
+          <span class="url-q">?page=1&amp;size=20</span>
+          <input value="" aria-label="url" />
+        </div>
+        <button class="save-btn" title="保存到集合并 ⌘S">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h11l3 3v11H5z"/><path d="M8 5v5h7V5M8 19v-6h8v6"/></svg>
+        </button>
+        <button class="send-btn" id="sendBtn" onclick="fakeSend()">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M4 4l16 8-16 8 3-8z"/></svg>
+          发送 <kbd>⌘↵</kbd>
+        </button>
+      </div>
+
+      <div class="sub-tabs" id="reqTabs">
+        <button class="sub-tab active" data-pane="p-params">Params <span class="badge">2</span></button>
+        <button class="sub-tab" data-pane="p-headers">Headers <span class="badge">3</span></button>
+        <button class="sub-tab" data-pane="p-body">Body</button>
+        <button class="sub-tab" data-pane="p-auth">Auth <span class="dotmark"></span></button>
+        <button class="sub-tab" data-pane="p-scripts">脚本 <span class="dotmark"></span></button>
+        <button class="sub-tab" data-pane="p-code">代码</button>
+      </div>
+
+      <div class="pane" id="p-params">
+        <div class="kv-head"><span></span><span>参数</span><span>值</span><span></span></div>
+        <div class="kv-row">
+          <span class="cbx">✓</span>
+          <div class="kv-cell">page</div>
+          <div class="kv-cell">1</div>
+          <button class="del">✕</button>
+        </div>
+        <div class="kv-row">
+          <span class="cbx">✓</span>
+          <div class="kv-cell">size</div>
+          <div class="kv-cell">20</div>
+          <button class="del">✕</button>
+        </div>
+        <div class="kv-row">
+          <span class="cbx off">✓</span>
+          <div class="kv-cell" style="opacity:.5;text-decoration:line-through">sort</div>
+          <div class="kv-cell" style="opacity:.5;text-decoration:line-through">created_at</div>
+          <button class="del">✕</button>
+        </div>
+        <button class="add-line">＋ 添加参数</button>
+      </div>
+
+      <div class="pane" id="p-headers" hidden>
+        <div class="kv-head"><span></span><span>Header</span><span>值</span><span></span></div>
+        <div class="kv-row">
+          <span class="cbx">✓</span>
+          <div class="kv-cell">Accept</div>
+          <div class="kv-cell">application/json</div>
+          <button class="del">✕</button>
+        </div>
+        <div class="kv-row">
+          <span class="cbx">✓</span>
+          <div class="kv-cell">X-Request-Id</div>
+          <div class="kv-cell">{{$guid}}</div>
+          <button class="del">✕</button>
+        </div>
+        <div class="kv-row">
+          <span class="cbx">✓</span>
+          <div class="kv-cell">X-Tenant</div>
+          <div class="kv-cell">{{tenant}}</div>
+          <button class="del">✕</button>
+        </div>
+        <button class="add-line">＋ 添加 Header</button>
+      </div>
+
+      <div class="pane" id="p-body" hidden>
+        <div style="display:flex;gap:6px;margin-bottom:10px">
+          <button class="sub-tab">无</button>
+          <button class="sub-tab active">JSON</button>
+          <button class="sub-tab">GraphQL</button>
+          <button class="sub-tab">表单</button>
+          <button class="sub-tab">multipart</button>
+          <button class="sub-tab">二进制</button>
+        </div>
+        <div class="kv-cell" style="height:auto;min-height:96px;align-items:flex-start;padding:10px;line-height:1.7;white-space:pre">{&#10;  "name": "{{$randomFirstName}}",&#10;  "role": "admin"&#10;}</div>
+      </div>
+
+      <div class="pane" id="p-auth" hidden>
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
+          <span style="color:var(--muted);width:70px">认证方式</span>
+          <div class="kv-cell" style="min-width:220px">Bearer Token</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:10px">
+          <span style="color:var(--muted);width:70px">Token</span>
+          <div class="kv-cell" style="flex:1">{{token}}</div>
+        </div>
+      </div>
+
+      <div class="pane" id="p-scripts" hidden>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:6px;font-weight:600">测试脚本 / 断言 <span style="color:var(--dim);font-weight:400">（Tests）</span></div>
+        <div class="kv-cell" style="height:auto;padding:10px;font-size:12px;line-height:1.75;display:block;white-space:pre"><span class="jk">pm</span>.<span class="jk">test</span>(<span class="js">"状态码 200"</span>, () =&gt; <span class="jk">pm</span>.response.to.have.status(<span class="jn">200</span>));
+<span class="jk">pm</span>.<span class="jk">test</span>(<span class="js">"返回 20 条数据"</span>, () =&gt; <span class="jk">pm</span>.expect(<span class="jk">pm</span>.response.json().data.items.length).to.equal(<span class="jn">20</span>));
+<span class="jk">pm</span>.<span class="jk">test</span>(<span class="js">"分页字段存在"</span>, () =&gt; <span class="jk">pm</span>.expect(<span class="jk">pm</span>.response.json().data).to.have.property(<span class="js">"total"</span>));</div>
+      </div>
+
+      <div class="pane" id="p-code" hidden>
+        <div class="kv-cell" style="height:auto;padding:10px;display:block;white-space:pre;line-height:1.7">curl -X GET '{{base_url}}/api/v1/users?page=1&amp;size=20' \
+  -H 'Accept: application/json' \
+  -H 'Authorization: Bearer {{token}}'</div>
+      </div>
+    </section>
+
+    <div class="splitter"></div>
+
+    <!-- 响应区 -->
+    <section class="response">
+      <div class="resp-head">
+        <span class="status-pill" id="statusPill">● 200 OK</span>
+        <span class="metric"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg><b id="mTime">128 ms</b></span>
+        <span class="metric"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 4v16M7 9l5-5 5 5M7 15l5 5 5-5"/></svg><b>1.4 KB</b></span>
+        <span class="metric"><b>application/json</b></span>
+        <div class="resp-tools">
+          <button class="ghost-btn" onclick="flash('已复制为 cURL')">复制 cURL</button>
+          <button class="ghost-btn" onclick="flash('已存为示例')">存为示例</button>
+          <div class="find">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
+            <input placeholder="查找…" />
+          </div>
+        </div>
+      </div>
+
+      <div class="resp-tabs" id="respTabs">
+        <button class="sub-tab active" data-pane="r-tests">测试 <span class="badge" style="color:var(--green)">3/3</span></button>
+        <button class="sub-tab" data-pane="r-body">响应体</button>
+        <button class="sub-tab" data-pane="r-headers">响应头 <span class="badge">8</span></button>
+        <button class="sub-tab" data-pane="r-cookies">Cookies <span class="badge">2</span></button>
+      </div>
+
+      <div class="resp-body" id="r-tests">
+        <div class="tests">
+          <div class="test-line"><span class="ok">✓</span><span class="tname">状态码 200</span><span class="tms">0 ms</span></div>
+          <div class="test-line"><span class="ok">✓</span><span class="tname">返回 20 条数据</span><span class="tms">1 ms</span></div>
+          <div class="test-line"><span class="ok">✓</span><span class="tname">分页字段存在</span><span class="tms">0 ms</span></div>
+        </div>
+        <div class="log-title">脚本日志</div>
+        <div style="padding:4px 14px 12px;font-family:var(--mono);font-size:11.5px;color:var(--muted)">[runner] page=1 size=20 · 用时 128ms</div>
+      </div>
+
+      <div class="resp-body" id="r-body" hidden>
+        <div class="json">
+          <div class="jline"><span class="ln">1</span><span class="jt"><span class="jp">{</span></span></div>
+          <div class="jline"><span class="ln">2</span><span class="jt">  <span class="jk">"code"</span><span class="jp">: </span><span class="jn">0</span><span class="jp">,</span></span></div>
+          <div class="jline"><span class="ln">3</span><span class="jt">  <span class="jk">"message"</span><span class="jp">: </span><span class="js">"ok"</span><span class="jp">,</span></span></div>
+          <div class="jline"><span class="ln">4</span><span class="jt">  <span class="jk">"data"</span><span class="jp">: {</span></span></div>
+          <div class="jline"><span class="ln">5</span><span class="jt">    <span class="jk">"total"</span><span class="jp">: </span><span class="jn">128</span><span class="jp">,</span></span></div>
+          <div class="jline"><span class="ln">6</span><span class="jt">    <span class="jk">"page"</span><span class="jp">: </span><span class="jn">1</span><span class="jp">,</span></span></div>
+          <div class="jline"><span class="ln">7</span><span class="jt">    <span class="jk">"items"</span><span class="jp">: [</span></span></div>
+          <div class="jline"><span class="ln">8</span><span class="jt">      <span class="jp">{ </span><span class="jk">"id"</span><span class="jp">: </span><span class="jn">1001</span><span class="jp">, </span><span class="jk">"name"</span><span class="jp">: </span><span class="js">"张伟"</span><span class="jp">, </span><span class="jk">"role"</span><span class="jp">: </span><span class="js">"admin"</span><span class="jp"> },</span></span></div>
+          <div class="jline"><span class="ln">9</span><span class="jt">      <span class="jp">{ </span><span class="jk">"id"</span><span class="jp">: </span><span class="jn">1002</span><span class="jp">, </span><span class="jk">"name"</span><span class="jp">: </span><span class="js">"李娜"</span><span class="jp">, </span><span class="jk">"role"</span><span class="jp">: </span><span class="js">"user"</span><span class="jp"> },</span></span></div>
+          <div class="jline"><span class="ln">10</span><span class="jt">      <span class="jp">{ </span><span class="jk">"id"</span><span class="jp">: </span><span class="jn">1003</span><span class="jp">, </span><span class="jk">"name"</span><span class="jp">: </span><span class="js">"王强"</span><span class="jp">, </span><span class="jk">"role"</span><span class="jp">: </span><span class="js">"user"</span><span class="jp"> },</span></span></div>
+          <div class="jline"><span class="ln">11</span><span class="jt">      <span class="jp"><<span class="jk">…</span> 还有 17 条></span></span></div>
+          <div class="jline"><span class="ln">12</span><span class="jt">    <span class="jp">]</span></span></div>
+          <div class="jline"><span class="ln">13</span><span class="jt">  <span class="jp">}</span></span></div>
+          <div class="jline"><span class="ln">14</span><span class="jt"><span class="jp">}</span></span></div>
+        </div>
+      </div>
+
+      <div class="resp-body" id="r-headers" hidden>
+        <div class="tests">
+          <div class="test-line" style="font-family:var(--mono);font-size:12px"><span style="color:var(--blue)">content-type</span><span class="tname">application/json; charset=utf-8</span></div>
+          <div class="test-line" style="font-family:var(--mono);font-size:12px"><span style="color:var(--blue)">content-length</span><span class="tname">1432</span></div>
+          <div class="test-line" style="font-family:var(--mono);font-size:12px"><span style="color:var(--blue)">x-request-id</span><span class="tname">a3f1-9c2e-77b0</span></div>
+        </div>
+      </div>
+
+      <div class="resp-body" id="r-cookies" hidden>
+        <div class="tests">
+          <div class="test-line" style="font-family:var(--mono);font-size:12px"><span style="color:var(--blue)">sid</span><span class="tname">9f8c…7a2d · 127.0.0.1 · HttpOnly</span></div>
+          <div class="test-line" style="font-family:var(--mono);font-size:12px"><span style="color:var(--blue)">tenant</span><span class="tname">demo · 127.0.0.1</span></div>
+        </div>
+      </div>
+    </section>
+
+    <footer class="statusbar">
+      <span class="sb-item"><span class="pulse-dot"></span>Pulse 在线</span>
+      <span class="sb-item">环境：本地环境</span>
+      <span class="sb-item">集合：9 个请求</span>
+      <span class="sb-spacer"></span>
+      <span class="sb-item" id="toast">v0.2.0 · 界面设计 Demo</span>
+    </footer>
+  </main>
+</div>
+
+<script>
+  // 极简交互：切换请求/响应子页签、侧栏视图、主题、发送按钮假动作
+  function wireTabs(barId) {
+    const bar = document.getElementById(barId);
+    const tabs = [...bar.querySelectorAll('.sub-tab')];
+    tabs.forEach((t) => t.addEventListener('click', () => {
+      tabs.forEach((x) => x.classList.remove('active'));
+      t.classList.add('active');
+      const paneId = t.dataset.pane;
+      if (!paneId) return;
+      const group = barId === 'reqTabs' ? ['p-params', 'p-headers', 'p-body', 'p-auth', 'p-scripts', 'p-code']
+                                        : ['r-tests', 'r-body', 'r-headers', 'r-cookies'];
+      group.forEach((id) => { const el = document.getElementById(id); if (el) el.hidden = id !== paneId; });
+    }));
+  }
+  wireTabs('reqTabs');
+  wireTabs('respTabs');
+
+  // 侧栏 rail 切换（集合 / 历史）
+  document.querySelectorAll('.rail-btn[data-view]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.rail-btn[data-view]').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      const view = btn.dataset.view;
+      const tc = document.getElementById('treeCollections');
+      const th = document.getElementById('treeHistory');
+      const title = document.getElementById('sideTitle');
+      if (view === 'history') {
+        tc.hidden = true; th.hidden = false; title.textContent = '历史';
+      } else {
+        tc.hidden = false; th.hidden = true; title.textContent = view === 'env' ? '变量' : '集合';
+      }
+    });
+  });
+
+  // 集合树点击切换选中
+  document.querySelectorAll('#treeCollections .tree-item.nested').forEach((it) => {
+    it.addEventListener('click', () => {
+      document.querySelectorAll('#treeCollections .tree-item.active').forEach((x) => x.classList.remove('active'));
+      it.classList.add('active');
+    });
+  });
+
+  // 主题切换
+  function toggleTheme() {
+    const root = document.documentElement;
+    root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+  }
+
+  // 发送按钮假动作
+  let sending = false;
+  function fakeSend() {
+    if (sending) return;
+    sending = true;
+    const btn = document.getElementById('sendBtn');
+    const pill = document.getElementById('statusPill');
+    const time = document.getElementById('mTime');
+    const old = btn.innerHTML;
+    btn.innerHTML = '发送中…';
+    pill.textContent = '● 请求中';
+    pill.style.background = 'rgba(245,185,60,.14)';
+    pill.style.color = 'var(--amber)';
+    pill.style.borderColor = 'rgba(245,185,60,.28)';
+    setTimeout(() => {
+      btn.innerHTML = old;
+      sending = false;
+      pill.textContent = '● 200 OK';
+      pill.style.background = '';
+      pill.style.color = '';
+      pill.style.borderColor = '';
+      time.textContent = (90 + Math.floor(Math.random() * 90)) + ' ms';
+      flash('已发送（设计稿模拟）');
+    }, 420);
+  }
+
+  let flashTimer = null;
+  function flash(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.style.color = 'var(--accent)';
+    clearTimeout(flashTimer);
+    flashTimer = setTimeout(() => {
+      el.textContent = 'v0.2.0 · 界面设计 Demo';
+      el.style.color = '';
+    }, 1600);
+  }
+</script>
+</body>
+</html>
