@@ -77,8 +77,8 @@
 |---|---|---|---|
 | 1 | ✅ **Pre-request / Post-response 脚本** | webview 里直接 `new Function` 跑 JS，实现 `pm.*` shim：`pm.response.json()/text()`、`pm.test`、`pm.expect`（Chai 风格轻量实现）、`pm.environment/globals/collectionVariables.set|get`、`pm.variables`、`pm.sendRequest`、`pm.response.to.have.status` 等；集合/文件夹级脚本继承 | L |
 | 2 | ✅ 测试结果面板 | 断言逐条 pass/fail + 错误信息 + 响应时间断言 | M |
-| 3 | ✅ **Collection Runner** | 跑集合/文件夹、迭代次数、延迟、CSV/JSON 数据驱动、失败继续/中止、结果汇总 | L |
-| 4 | 🟡 结果导出 ✅ JUnit XML / JSON / HTML ／ 测试历史对比 ⬜ | M |
+| 3 | ✅ **Collection Runner** | 跑集合/文件夹、迭代次数、延迟、**并发**、CSV/JSON 数据驱动、失败继续/中止、结果汇总、**与上次运行对比（新增失败/已修复）** | L |
+| 4 | ✅ 结果导出 JUnit XML / JSON / HTML + 运行历史对比（db.runHistory，最近 5 次，失败用例级 diff） | M |
 
 ### P3 — 自动化 / 工程化（按需）
 | # | 功能 | 说明 | 量级 |
@@ -141,3 +141,5 @@
 - ✅ P1-3 Digest 认证：前端 auth 类型 digest（账密，变量替换）→ `built.digest` → 后端 `send_inner` 收到 401 + `WWW-Authenticate: Digest` 后 `parse_digest_challenge` / `build_digest_auth` 重发一次（md5 crate，离线缓存里有）；Rust 3 条单测（401→200 成功、挑战解析、无 digest 保持 401）。CLI 明确不支持 digest。
 - ✅ P1-3 OAuth2 授权码：`oauth2_auth_code` 命令（Rust 绑本地回调端口 127.0.0.1，`open`/`xdg-open` 打开浏览器，`wait_for_code` 解析 code+state、state 校验、超时、返回 HTML「授权完成」页）→ 再用 `oauth2_token` 的 grant_type=authorization_code 换 token；前端 OAuth2 面板加「授权方式」下拉（客户端凭证/授权码）+ Auth URL / Redirect URI 字段 + 「浏览器授权…」按钮；run.js 在 authcode 模式下不自动取 token；Rust +5 单测（回调成功/错误 state/超时/授权码换 token）
 - ✅ P1-6 mTLS + 自定义 CA：设置里三行（客户端证书/客户端私钥/自定义 CA 的 PEM 路径，文件对话框选）→ run.js 带 clientCert/clientKey/caCert → Rust `ureq::tls::{Certificate,PrivateKey,ClientCert,RootCerts}` 装配 TlsConfig；文件缺失/解析失败直接返回明确错误；Rust 2 条单测；CLI 对这些字段与 proxy 明确报不支持。
+- ✅ Runner 增强：并发数（Promise 池，1~50）+ 运行历史对比（db.runHistory，新增失败/已修复/仍失败 + 失败用例名）
+- ✅ 集合文档导出：`src/docs.js` toMarkdown / toHtmlDoc（文件夹/请求/参数/头/Body/GraphQL/认证/脚本/示例），导出弹窗两个按钮（.md / .html）

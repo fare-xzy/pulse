@@ -143,5 +143,24 @@ db.collections.push({ id: 'cAuth2', name: 'noauth', items: [], auth: { type: 'no
 const out4 = await runOne({ draft: mkDraft({ type: 'inherit' }), collectionId: 'cAuth2', localVars: {} });
 ok('集合 auth=none 时 inherit 不带 Authorization', out4.built && !out4.built.headers.some(([k]) => /authorization/i.test(k)));
 
+// ---- 8. 集合文档导出 ----
+const { toMarkdown, toHtmlDoc } = await import('file:///Volumes/EiHei/work/idea/rust/Pulse/src/docs.js');
+const docCol = {
+  name: '订单', description: '订单接口',
+  variables: [{ key: 'base', value: 'https://x', enabled: true }],
+  items: [
+    { kind: 'folder', name: '订单组', items: [
+      { kind: 'request', name: '下单', method: 'POST', url: '{{base}}/orders', headers: [{ key: 'Content-Type', value: 'application/json', enabled: true }], bodyMode: 'json', bodyText: '{"sku":"A"}', testScript: "pm.test('200', () => pm.response.to.have.status(200));", auth: { type: 'bearer' } },
+    ] },
+    { kind: 'request', name: '健康', method: 'GET', url: 'GET /health', params: [{ key: 'a', value: '1', enabled: true }] },
+  ],
+};
+const md = toMarkdown(docCol);
+ok('文档含标题/描述/变量', md.includes('# 订单') && md.includes('订单接口') && md.includes('| `base` | https://x |'));
+ok('文档含文件夹与请求', md.includes('## 订单组') && md.includes('### POST 下单') && md.includes('### GET 健康'));
+ok('文档含请求体/断言/认证', md.includes('```json') && md.includes('"sku":"A"') && md.includes('测试脚本 / 断言') && md.includes('Bearer Token'));
+const docHtml = toHtmlDoc(docCol);
+ok('HTML 文档结构', docHtml.includes('<h1>订单</h1>') && docHtml.includes('<table>') && docHtml.includes('<pre><code>'));
+
 console.log(fails ? `FAILED ${fails}` : 'ALL PASS');
 process.exit(fails ? 1 : 0);

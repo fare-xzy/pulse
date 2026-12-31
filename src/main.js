@@ -26,6 +26,7 @@ import { fromOpenApi, fromHar, parseCurl } from './importers.js';
 import { runOne, buildRequest } from './run.js';
 import { GENERATORS, toCurl } from './codegen.js';
 import { flattenRequests, parseDataFile, buildJUnit, buildHtmlReport } from './runner.js';
+import { toMarkdown, toHtmlDoc } from './docs.js';
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
 const els = {};
@@ -624,6 +625,26 @@ function openExportModal() {
     h('div', { class: 'hint' }, '导出为 Postman Collection v2.1 JSON，可直接被 Postman 导入。'),
     h('div', { class: 'modal-actions' },
       h('button', { class: 'btn', onclick: closeModal }, '取消'),
+      h('button', { class: 'btn', onclick: async () => {
+        const col = db.collections.find((c) => c.id === sel.value);
+        const path = await api.saveTextFileDialog(`${col.name || 'collection'}.md`);
+        if (!path) return;
+        try {
+          await api.writeTextFile(path, toMarkdown(col));
+          toast('已导出文档: ' + path);
+          closeModal();
+        } catch (e) { toast('导出失败: ' + (e && e.message ? e.message : e), 'err'); }
+      } }, '导出文档 (Markdown)'),
+      h('button', { class: 'btn', onclick: async () => {
+        const col = db.collections.find((c) => c.id === sel.value);
+        const path = await api.saveTextFileDialog(`${col.name || 'collection'}.html`);
+        if (!path) return;
+        try {
+          await api.writeTextFile(path, toHtmlDoc(col));
+          toast('已导出文档: ' + path);
+          closeModal();
+        } catch (e) { toast('导出失败: ' + (e && e.message ? e.message : e), 'err'); }
+      } }, '导出文档 (HTML)'),
       h('button', { class: 'btn', onclick: async () => {
         const col = db.collections.find((c) => c.id === sel.value);
         if (await api.copyText(JSON.stringify(toPostman(col), null, 2))) { toast('导出 JSON 已复制到剪贴板'); closeModal(); }
@@ -1801,6 +1822,8 @@ function openRunnerModal() {
   itersIn.value = '1';
   const delayIn = h('input', { class: 'text-input', type: 'number', min: '0', max: '60000' });
   delayIn.value = '0';
+  const concIn = h('input', { class: 'text-input', type: 'number', min: '1', max: '50' });
+  concIn.value = '1';
   const stopCb = h('input', { type: 'checkbox' });
   const dataInfo = h('div', { class: 'hint' }, '可选：CSV（首行表头）或 JSON 数组，每次迭代取一行，字段名可写 {{字段名}}');
   let dataRows = [];
@@ -1823,6 +1846,7 @@ function openRunnerModal() {
 
   const listEl = h('div', { class: 'runner-list' });
   const summaryEl = h('div', { class: 'runner-summary' }, '还没运行');
+  const diffEl = h('div', { class: 'runner-diff hint' });
   const exportBtns = h('div', { class: 'runner-exports' });
 
   const exportTo = async (kind) => {
@@ -1853,6 +1877,15 @@ function openRunnerModal() {
 
   const runBtn = h('button', { class: 'btn btn-primary', onclick: () => run() }, '开始运行');
 
+  function failingKeysOf(results) {
+    const keys = new Set();
+    for (const r of results) {
+      for (const t of r.tests || []) if (!t.pass) keys.add(`${r.name} :: ${t.name}`);
+      if (!r.ok) keys.add(`${r.name} :: (请求失败)`);
+    }
+    return keys;
+  }
+
   async function run() {
     if (running) return;
     const col = db.collections.find((c) => c.id === colSel.value);
@@ -1861,57 +1894,101 @@ function openRunnerModal() {
     if (!flat.length) { toast('这个集合里没有请求', 'err'); return; }
     const iterations = Math.max(1, Math.min(10000, Number(itersIn.value) || 1));
     const delayMs = Math.max(0, Number(delayIn.value) || 0);
+    const concurrency = Math.max(1, Math.min(50, Number(concIn.value) || 1));
     const stopOnFail = stopCb.checked;
     running = true;
     runBtn.disabled = true;
     runBtn.textContent = '运行中…';
     listEl.innerHTML = '';
     exportBtns.innerHTML = '';
+    diffEl.textContent = '';
     summaryEl.textContent = '运行中…';
     summaryEl.className = 'runner-summary';
     const t0 = Date.now();
     const results = [];
     let stoppedEarly = false;
 
-    outer: for (let it = 1; it <= iterations; it += 1) {
+    // 任务列表（迭代 × 请求）
+    const tasks = [];
+    for (let it = 1; it <= iterations; it += 1) {
       const row = dataRows.length ? dataRows[(it - 1) % dataRows.length] : {};
-      for (const { req } of flat) {
-        const out = await runOne({
-          draft: req,
-          collectionId: col.id,
-          requestId: req.id,
-          localVars: { ...row },
-          iteration: it,
-          requestName: req.name,
-        });
-        const resp = out.response || { ok: false, status: 0, error: out.error || '未发送', durationMs: 0 };
-        const tests = out.testResults || [];
-        const rec = {
-          iteration: it,
-          name: req.name || req.url,
-          method: req.method,
-          url: out.built ? out.built.url : req.url,
-          ok: !!resp.ok,
-          status: resp.status || 0,
-          durationMs: resp.durationMs || 0,
-          tests,
-          error: resp.error || out.error || '',
-          logs: out.logs || [],
-        };
-        results.push(rec);
-        listEl.append(renderRunnerRow(rec));
-        listEl.scrollTop = listEl.scrollHeight;
-        const failed = !rec.ok || tests.some((t) => !t.pass);
-        if (failed && stopOnFail) { stoppedEarly = true; break outer; }
-        if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
-      }
+      for (const { req } of flat) tasks.push({ it, req, row });
     }
+
+    let next = 0;
+    const one = async (task) => {
+      const { it, req, row } = task;
+      const out = await runOne({
+        draft: req,
+        collectionId: col.id,
+        requestId: req.id,
+        localVars: { ...row },
+        iteration: it,
+        requestName: req.name,
+      });
+      const resp = out.response || { ok: false, status: 0, error: out.error || '未发送', durationMs: 0 };
+      const tests = out.testResults || [];
+      const rec = {
+        iteration: it,
+        name: req.name || req.url,
+        method: req.method,
+        url: out.built ? out.built.url : req.url,
+        ok: !!resp.ok,
+        status: resp.status || 0,
+        durationMs: resp.durationMs || 0,
+        tests,
+        error: resp.error || out.error || '',
+        logs: out.logs || [],
+      };
+      results.push(rec);
+      listEl.append(renderRunnerRow(rec));
+      listEl.scrollTop = listEl.scrollHeight;
+      const failed = !rec.ok || tests.some((t) => !t.pass);
+      if (failed && stopOnFail) stoppedEarly = true;
+      if (delayMs > 0) await new Promise((r) => setTimeout(r, delayMs));
+    };
+
+    const worker = async () => {
+      while (!stoppedEarly) {
+        const k = next;
+        next += 1;
+        if (k >= tasks.length) return;
+        await one(tasks[k]);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(concurrency, tasks.length) }, () => worker()));
 
     const summary = summarizeRunner(results, Date.now() - t0, iterations, flat.length);
     lastResults = results;
     lastSummary = summary;
-    summaryEl.textContent = `共 ${summary.totalRequests} 次请求：通过 ${summary.passedRequests}，失败 ${summary.failedRequests}；断言 ${summary.passedTests}/${summary.totalTests} 通过；总耗时 ${summary.totalMs} ms` + (stoppedEarly ? '（遇失败提前停止）' : '');
+    summaryEl.textContent = `共 ${summary.totalRequests} 次请求：通过 ${summary.passedRequests}，失败 ${summary.failedRequests}；断言 ${summary.passedTests}/${summary.totalTests} 通过；总耗时 ${summary.totalMs} ms`
+      + (concurrency > 1 ? `（并发 ${concurrency}）` : '')
+      + (stoppedEarly ? '（遇失败提前停止）' : '');
     summaryEl.className = 'runner-summary ' + (summary.failedRequests || summary.failedTests ? 'has-fail' : 'all-ok');
+
+    // 与上次运行对比（新增失败 / 已修复）
+    const rhStore = db.runHistory || (db.runHistory = {});
+    const prev = (rhStore[col.id] || [])[0] || null;
+    const curKeys = failingKeysOf(results);
+    if (prev && Array.isArray(prev.failedKeys)) {
+      const prevSet = new Set(prev.failedKeys);
+      const fixed = [...prevSet].filter((k) => !curKeys.has(k));
+      const newly = [...curKeys].filter((k) => !prevSet.has(k));
+      const still = [...curKeys].filter((k) => prevSet.has(k));
+      const lines = [`对比上次（${new Date(prev.ts).toLocaleTimeString()}）：已修复 ${fixed.length}，新增失败 ${newly.length}，仍失败 ${still.length}`];
+      if (newly.length) lines.push('新增失败：' + newly.join('；'));
+      if (fixed.length) lines.push('已修复：' + fixed.join('；'));
+      diffEl.textContent = lines.join('\n');
+      diffEl.style.whiteSpace = 'pre-wrap';
+    } else {
+      diffEl.textContent = '（第一次运行这个集合，下次会显示与本次的对比）';
+    }
+    rhStore[col.id] = [
+      { ts: Date.now(), total: summary.totalRequests, failed: summary.failedRequests, failedTests: summary.failedTests, failedKeys: [...curKeys] },
+      ...(rhStore[col.id] || []),
+    ].slice(0, 5);
+    scheduleSave();
+
     exportBtns.append(
       h('button', { class: 'btn', onclick: () => exportTo('json') }, '导出 JSON'),
       h('button', { class: 'btn', onclick: () => exportTo('html') }, '导出 HTML'),
@@ -1928,15 +2005,17 @@ function openRunnerModal() {
       h('div', { class: 'field-row' },
         h('span', { class: 'field-label' }, '迭代次数'), itersIn,
         h('span', { class: 'field-label' }, '间隔 ms'), delayIn,
+        h('span', { class: 'field-label' }, '并发'), concIn,
         h('label', { class: 'check-row' }, stopCb, '遇失败停止'),
       ),
       h('div', { class: 'field-row' }, h('span', { class: 'field-label' }, '数据文件'), pickBtn),
       dataInfo,
       h('div', { class: 'field-row' }, runBtn, summaryEl),
+      diffEl,
     ),
     listEl,
     exportBtns,
-    h('div', { class: 'hint' }, '提示：断言写在「脚本」页的测试脚本里（pm.test），集合/文件夹级脚本会先执行。每次请求都会跑一遍前置脚本 → 发送 → 断言。'),
+    h('div', { class: 'hint' }, '提示：断言写在「脚本」页的测试脚本里（pm.test），集合/文件夹级脚本会先执行。每次请求都会跑一遍前置脚本 → 发送 → 断言。并发 > 1 用 Promise 池并发打请求，结果按完成顺序追加；跑完会显示跟上次运行的对比。'),
   );
   openModal('集合运行 · Collection Runner', content, { width: 860 });
 }

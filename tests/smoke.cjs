@@ -273,6 +273,23 @@ pm.test('返回 hello', () => pm.expect(pm.response.json().hello).to.equal('worl
   check('授权码模式显示 Auth URL 输入', [...d.querySelectorAll('.auth-pane input')].some((i) => (i.placeholder || '').includes('/oauth/authorize')));
   check('授权码模式有浏览器授权按钮', [...d.querySelectorAll('.auth-pane .btn')].some((b) => b.textContent.includes('浏览器授权')));
 
+  // ---- Runner 并发 + 历史对比 ----
+  [...d.querySelectorAll('.side-actions .btn')].find((b) => b.textContent === '运行').click();
+  await new Promise((r) => setTimeout(r, 40));
+  const runnerInputs = [...d.querySelectorAll('.runner-form input[type=number]')];
+  check('Runner 有 迭代/间隔/并发 三个数字框', runnerInputs.length === 3);
+  runnerInputs[0].value = '2';
+  runnerInputs[2].value = '2';
+  [...d.querySelectorAll('.runner-form .btn')].find((b) => b.textContent === '开始运行').click();
+  await new Promise((r) => setTimeout(r, 500));
+  check('并发 2 × 迭代 2 跑出 6 条(示例集合 3 请求)', d.querySelectorAll('.runner-row').length === 6);
+  check('汇总含 共 6 次请求', ((d.querySelector('.runner-summary') || {}).textContent || '').includes('共 6 次请求'));
+  check('第一次运行提示', ((d.querySelector('.runner-diff') || {}).textContent || '').includes('第一次运行'));
+  [...d.querySelectorAll('.runner-form .btn')].find((b) => b.textContent === '开始运行').click();
+  await new Promise((r) => setTimeout(r, 500));
+  check('第二次运行显示对比上次', ((d.querySelector('.runner-diff') || {}).textContent || '').includes('对比上次'));
+  d.querySelector('.modal-head .icon-btn').click();
+
   check('toast-root 无残留报错', errors.length === 0);
   if (errors.length) console.log('ERRORS:', errors);
   console.log(failCount ? `FAILED ${failCount}` : 'ALL DONE');

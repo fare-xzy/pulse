@@ -37,6 +37,7 @@ export const db = {
   history: [], // [{id, ts, method, url, status, ok, durationMs, request}]
   cookies: [], // [{name, value, domain, path, expires}]
   monitors: [], // [{id, name, collectionId, intervalMin, enabled, lastRunAt, lastStatus, lastMsg, history}]
+  runHistory: {}, // { collectionId: [{ts, total, failed, failedTests, failedKeys[]}] } 最近 5 次运行
   settings: { timeoutMs: 60000, followRedirects: true, verifyTls: true, proxy: '', clientCert: '', clientKey: '', caCert: '' },
 };
 
