@@ -596,6 +596,73 @@ pm.test('返回 hello', () => pm.expect(pm.response.json().hello).to.equal('worl
   check('发送并保存返回值 → 存成示例并写进集合', !!savedReq && Array.isArray(savedReq.examples) && savedReq.examples.length === 1
     && savedReq.examples[0].status === 200 && typeof savedReq.examples[0].body === 'string');
 
+  // ---- 点击集合 → 集合总览页（Postman 集合视图） ----
+  const colHeadForView = [...d.querySelectorAll('.col-head:not(.folder-head)')].find((e) => e.textContent.includes(col0.name));
+  colHeadForView.click();
+  await new Promise((r) => setTimeout(r, 30));
+  check('点集合打开集合总览 tab', !!d.querySelector('.tab.tab-col.active') && !!d.querySelector('.colview'));
+  check('集合页 5 个页签', [...d.querySelectorAll('.cv-tab')].map((b) => b.textContent.replace(/\s*\(\d+\)$/, '').replace(/ ●$/, '')).join(',') === 'Overview,Authorization,Scripts,Variables,Runs');
+  const cvTitle = d.querySelector('.cv-title');
+  check('Overview 显示集合名 + meta', !!cvTitle && cvTitle.value === col0.name && [...d.querySelectorAll('.cv-meta span')].some((x) => x.textContent.includes('个请求')));
+  cvTitle.value = '示例·改';
+  cvTitle.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 20));
+  check('Overview 改名同步集合与侧栏', col0.name === '示例·改' && [...d.querySelectorAll('.col-head')].some((e) => e.textContent.includes('示例·改')));
+  const cvDesc = d.querySelector('.cv-desc');
+  cvDesc.value = '集合描述写在这里';
+  cvDesc.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  check('Overview 描述保存到集合', col0.description === '集合描述写在这里');
+
+  [...d.querySelectorAll('.cv-tab')].find((b) => b.textContent.startsWith('Authorization')).click();
+  await new Promise((r) => setTimeout(r, 20));
+  const authSel = d.querySelector('.cv-pane select.text-input');
+  check('Authorization 页有类型下拉', !!authSel);
+  authSel.value = 'bearer';
+  authSel.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 30));
+  const tokIn = d.querySelector('.cv-pane .cv-field input.text-input');
+  check('选 Bearer 出现 Token 输入框', !!tokIn);
+  tokIn.value = 'NEWTOKEN';
+  tokIn.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  check('集合级 bearer token 写入 col.auth', col0.auth && col0.auth.type === 'bearer' && col0.auth.token === 'NEWTOKEN');
+
+  [...d.querySelectorAll('.cv-tab')].find((b) => b.textContent.startsWith('Scripts')).click();
+  await new Promise((r) => setTimeout(r, 20));
+  const cvScripts = d.querySelectorAll('.cv-pane textarea');
+  check('Scripts 页两个脚本框', cvScripts.length === 2);
+  cvScripts[0].value = 'console.log("page pre")';
+  cvScripts[0].dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  check('集合前置脚本写入 col.preRequestScript', col0.preRequestScript === 'console.log("page pre")');
+
+  [...d.querySelectorAll('.cv-tab')].find((b) => b.textContent.startsWith('Variables')).click();
+  await new Promise((r) => setTimeout(r, 20));
+  check('Variables 页有可编辑表', !!d.querySelector('.cv-pane .kv') && d.querySelectorAll('.cv-pane .kv-row').length >= 1);
+
+  [...d.querySelectorAll('.cv-tab')].find((b) => b.textContent.startsWith('Runs')).click();
+  await new Promise((r) => setTimeout(r, 20));
+  const runBtn = [...d.querySelectorAll('.cv-pane .btn')].find((b) => b.textContent.includes('运行这个集合'));
+  check('Runs 页有运行按钮', !!runBtn);
+  runBtn.click();
+  await new Promise((r) => setTimeout(r, 30));
+  check('运行集合 → Runner 弹窗预选该集合', !!d.querySelector('.modal-card') && (d.querySelector('.modal-card select.text-input') || {}).value === col0.id);
+  d.querySelector('.modal-head .icon-btn').click();
+
+  [...d.querySelectorAll('.cv-tab')].find((b) => b.textContent.startsWith('Overview')).click();
+  await new Promise((r) => setTimeout(r, 20));
+  d.querySelector('.cv-link').click();
+  await new Promise((r) => setTimeout(r, 30));
+  check('查看完整文档打开文档弹窗', !!d.querySelector('.cv-doc') && d.querySelector('.cv-doc').innerHTML.includes('集合描述写在这里'));
+  d.querySelector('.modal-head .icon-btn').click();
+
+  const caretOpen = [...d.querySelectorAll('.col-head .caret')].find((c) => c.textContent.trim() === '▾');
+  const beforeKids = d.querySelectorAll('.req-item').length;
+  caretOpen.click();
+  await new Promise((r) => setTimeout(r, 20));
+  check('caret 折叠集合不切页签', d.querySelectorAll('.req-item').length < beforeKids && !!d.querySelector('.tab.tab-col.active'));
+  const caretClosed = [...d.querySelectorAll('.col-head .caret')].find((c) => c.textContent.trim() === '▸');
+  if (caretClosed) caretClosed.click();
+  await new Promise((r) => setTimeout(r, 20));
+
   check('toast-root 无残留报错', errors.length === 0);
   if (errors.length) console.log('ERRORS:', errors);
   console.log(failCount ? `FAILED ${failCount}` : 'ALL DONE');

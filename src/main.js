@@ -26,7 +26,7 @@ import { fromOpenApi, fromHar, parseCurl } from './importers.js';
 import { runOne, buildRequest } from './run.js';
 import { GENERATORS, toCurl } from './codegen.js';
 import { flattenRequests, parseDataFile, buildJUnit, buildHtmlReport } from './runner.js';
-import { toMarkdown, toHtmlDoc } from './docs.js';
+import { toMarkdown, toHtmlDoc, markdownToHtml } from './docs.js';
 import { summarizeLoad, buildLoadHtmlReport } from './loadtest.js';
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
@@ -322,8 +322,8 @@ function renderCollections(root) {
   }
   for (const col of db.collections) {
     const open = state.expanded.has(col.id);
-    const colHead = h('div', { class: 'col-head', onclick: () => { open ? state.expanded.delete(col.id) : state.expanded.add(col.id); renderSidebar(); } },
-      h('span', { class: 'caret' }, open ? '▾' : '▸'),
+    const colHead = h('div', { class: 'col-head', onclick: () => openCollectionView(col) },
+      h('span', { class: 'caret', title: '展开 / 折叠', onclick: (e) => { e.stopPropagation(); open ? state.expanded.delete(col.id) : state.expanded.add(col.id); renderSidebar(); } }, open ? '▾' : '▸'),
       h('span', { class: 'tree-ico col-ico', title: '集合' }, icon('collectionSmall')),
       h('span', { class: 'col-name' }, col.name),
       h('span', { class: 'col-count' }, String(countRequests(col.items))),
@@ -507,7 +507,9 @@ function confirmDeleteCollection(col) {
       h('button', { class: 'btn', onclick: closeModal }, '取消'),
       h('button', { class: 'btn btn-danger', onclick: () => {
         db.collections = db.collections.filter((c) => c.id !== col.id);
+        state.tabs = state.tabs.filter((t) => !(t.kind === 'col' && t.collectionId === col.id));
         for (const tab of state.tabs) if (tab.collectionId === col.id) { tab.collectionId = null; tab.requestId = null; }
+        if (!state.tabs.some((t) => t.id === state.activeTabId)) state.activeTabId = state.tabs.length ? state.tabs[state.tabs.length - 1].id : null;
         scheduleSave();
         renderSidebar();
         renderWorkspace();
@@ -1013,6 +1015,7 @@ function doCloseTab(id) {
 
 /** 标签页有没有未保存的修改：已挂集合的跟存盘版本比，新请求跟空白草稿比 */
 function isTabDirty(tab) {
+  if (tab.kind === 'col' || !tab.draft) return false;
   const snap = JSON.stringify(recipeOf(tab.draft));
   if (tab.requestId && tab.collectionId) {
     const col = db.collections.find((c) => c.id === tab.collectionId);
@@ -1132,6 +1135,19 @@ function renderTabs() {
   els.tabsBar.innerHTML = '';
   for (const tab of state.tabs) {
     const active = tab.id === state.activeTabId;
+    if (tab.kind === 'col') {
+      const col = db.collections.find((c) => c.id === tab.collectionId);
+      if (!col) continue;
+      els.tabsBar.append(
+        h('div', { class: 'tab tab-col' + (active ? ' active' : ''), onclick: () => activateTab(tab.id), title: '集合 · ' + col.name },
+          h('span', { class: 'tab-ico' }, icon('collectionSmall')),
+          h('span', { class: 'tab-name' }, col.name),
+          h('span', { class: 'tab-dirty' }, ''),
+          h('button', { class: 'icon-btn tab-close', onclick: (e) => { e.stopPropagation(); closeTab(tab.id); } }, '✕'),
+        ),
+      );
+      continue;
+    }
     els.tabsBar.append(
       h('div', { class: 'tab' + (active ? ' active' : ''), onclick: () => activateTab(tab.id), title: tab.draft.url || '' },
         methodBadge(tab.draft.method),
@@ -1156,6 +1172,11 @@ function renderWorkspace() {
     w.append(h('div', { class: 'empty-hint big' }, '还没有打开的请求，点上方 ＋ 新建一个请求'));
     return;
   }
+  if (tab.kind === 'col') {
+    w.append(renderCollectionView(tab));
+    return;
+  }
+  if (!tab.draft || typeof tab.draft !== 'object') tab.draft = newRequest();
   w.append(
     renderRequestBar(tab),
     renderSubTabs(tab),
@@ -2019,8 +2040,8 @@ function renderScriptsPane(tab) {
 
 async function sendActive(opts = {}) {
   const tab = activeTab();
-  if (!tab || tab.sending) return;
-  const d = tab.draft;
+  if (!tab || tab.kind === 'col' || tab.sending) return;
+  const d = tab.draft || (tab.draft = newRequest());
   if (!(d.url || '').trim()) { toast('请先填写 URL', 'err'); return; }
 
   tab.sending = true;
@@ -2112,6 +2133,220 @@ function refreshResponse(tab) {
   pane.innerHTML = '';
   pane.append(renderResponse(tab));
   renderStatusbar();
+}
+
+// ---------------------------------------------------------------- 集合总览（Postman 的集合页）
+
+function openCollectionView(col) {
+  state.expanded.add(col.id);
+  const exist = state.tabs.find((t) => t.kind === 'col' && t.collectionId === col.id);
+  if (exist) {
+    state.activeTabId = exist.id;
+  } else {
+    const tab = { id: uid(), kind: 'col', collectionId: col.id, colSub: 'overview', draft: {} };
+    state.tabs.push(tab);
+    state.activeTabId = tab.id;
+  }
+  renderSidebar();
+  renderTabs();
+  renderWorkspace();
+}
+
+function renderCollectionView(tab) {
+  const col = db.collections.find((c) => c.id === tab.collectionId);
+  if (!col) {
+    return h('div', { class: 'colview' }, h('div', { class: 'empty-hint big' }, '这个集合已被删除'));
+  }
+  const sub = tab.colSub || 'overview';
+  if (!Array.isArray(col.variables)) col.variables = [];
+  const defs = [
+    ['overview', 'Overview'],
+    ['auth', 'Authorization' + (col.auth && col.auth.type && col.auth.type !== 'none' ? ' ●' : '')],
+    ['scripts', 'Scripts' + (((col.preRequestScript || '').trim() || (col.testScript || '').trim()) ? ' ●' : '')],
+    ['variables', 'Variables' + (col.variables.length ? ` (${col.variables.length})` : '')],
+    ['runs', 'Runs'],
+  ];
+  const cvTabs = h('div', { class: 'cv-tabs' }, defs.map(([id, label]) => h('button', {
+    class: 'cv-tab' + (sub === id ? ' active' : ''),
+    onclick: () => { tab.colSub = id; renderTabs(); renderWorkspace(); },
+  }, label)));
+  const tools = h('div', { class: 'cv-tools' },
+    h('button', { class: 'btn btn-ghost', title: '导出为 Postman Collection JSON', onclick: () => exportPostmanJsonFile(col) }, '导出 Postman'),
+    h('button', { class: 'btn btn-primary', onclick: () => openRunnerModal(col.id) }, '▶ 运行集合'),
+  );
+  let body;
+  if (sub === 'auth') body = renderCollectionAuthPane(col);
+  else if (sub === 'scripts') body = renderCollectionScriptsPane(col);
+  else if (sub === 'variables') body = renderCollectionVarsPane(col);
+  else if (sub === 'runs') body = renderCollectionRunsPane(col);
+  else body = renderCollectionOverview(col);
+  return h('div', { class: 'colview' }, h('div', { class: 'cv-head' }, cvTabs, tools), h('div', { class: 'cv-body' }, body));
+}
+
+function renderCollectionOverview(col) {
+  const reqCount = countRequests(col.items);
+  const varCount = (col.variables || []).length;
+  const nameIn = h('input', { class: 'cv-title', spellcheck: 'false', placeholder: '集合名称' });
+  nameIn.value = col.name || '';
+  nameIn.addEventListener('change', () => {
+    const v = nameIn.value.trim();
+    if (!v) { nameIn.value = col.name || ''; return; }
+    if (v === col.name) return;
+    col.name = v;
+    scheduleSave();
+    renderSidebar();
+    renderTabs();
+    toast('集合已改名');
+  });
+  const descIn = h('textarea', { class: 'cv-desc', spellcheck: 'false', placeholder: '给集合加一个描述，说明它管哪块业务、怎么用（就是 Postman 的 Overview 里的 description）' });
+  descIn.value = col.description || '';
+  descIn.addEventListener('change', () => {
+    col.description = descIn.value;
+    scheduleSave();
+    toast('描述已保存');
+  });
+  const authText = col.auth && col.auth.type && col.auth.type !== 'none' && col.auth.type !== 'inherit'
+    ? `集合级认证 ${col.auth.type}` : '无集合级认证';
+  const scriptCount = ((col.preRequestScript || '').trim() ? 1 : 0) + ((col.testScript || '').trim() ? 1 : 0);
+  return h('div', { class: 'cv-overview' },
+    nameIn,
+    h('div', { class: 'cv-meta' },
+      h('span', {}, `${reqCount} 个请求`),
+      h('span', {}, `${varCount} 个变量`),
+      h('span', {}, scriptCount ? `${scriptCount} 段集合级脚本` : '无集合级脚本'),
+      h('span', {}, authText),
+    ),
+    descIn,
+    h('button', { class: 'cv-link', onclick: () => previewCollectionDoc(col) }, '查看完整文档 →'),
+    h('div', { class: 'hint' }, '侧栏右键这个集合还能直接导出 Postman JSON / Markdown / HTML 文档；「运行集合」走 Runner（并发 / 迭代 / 数据驱动 / 报告）。'),
+  );
+}
+
+function previewCollectionDoc(col) {
+  const wrap = h('div', { class: 'cv-doc' });
+  wrap.innerHTML = markdownToHtml(toMarkdown(col));
+  const content = h('div', { class: 'form-col' },
+    wrap,
+    h('div', { class: 'modal-actions' },
+      h('button', { class: 'btn btn-ghost', onclick: () => exportDocFile(col, 'md') }, '导出 Markdown…'),
+      h('button', { class: 'btn btn-ghost', onclick: () => exportDocFile(col, 'html') }, '导出 HTML…'),
+      h('button', { class: 'btn btn-primary', onclick: closeModal }, '关闭'),
+    ),
+  );
+  openModal(col.name + ' · 文档', content, { width: 760 });
+}
+
+function cvInput(label, value, onInput, placeholder) {
+  const inp = h('input', { class: 'text-input', spellcheck: 'false', placeholder: placeholder || '' });
+  inp.value = value || '';
+  inp.addEventListener('input', () => onInput(inp.value));
+  return h('div', { class: 'cv-field' }, h('label', { class: 'form-label' }, label), inp);
+}
+
+function renderCollectionAuthPane(col) {
+  if (!col.auth || typeof col.auth !== 'object') col.auth = { type: 'none', token: '', username: '', password: '' };
+  const a = col.auth;
+  const save = () => scheduleSave();
+  const sel = h('select', { class: 'text-input' },
+    [
+      ['none', '无认证'],
+      ['bearer', 'Bearer Token'],
+      ['basic', 'Basic Auth'],
+      ['digest', 'Digest Auth'],
+      ['apikey', 'API Key'],
+      ['oauth2', 'OAuth2'],
+    ].map(([v, t]) => h('option', { value: v }, t)));
+  sel.value = ['none', 'bearer', 'basic', 'digest', 'apikey', 'oauth2'].includes(a.type) ? a.type : 'none';
+  sel.addEventListener('change', () => {
+    a.type = sel.value;
+    if (a.type === 'apikey' && !a.apiKey) a.apiKey = { key: '', value: '', placement: 'header' };
+    if (a.type === 'oauth2' && !a.oauth2) {
+      a.oauth2 = { mode: 'client_credentials', tokenUrl: '', authUrl: '', clientId: '', clientSecret: '', scope: '', redirectUri: 'http://127.0.0.1:18365/callback', accessToken: '', expiresAt: 0 };
+    }
+    save();
+    renderTabs();
+    renderWorkspace();
+  });
+  const wrap = h('div', { class: 'cv-pane form-col' },
+    h('div', { class: 'hint' }, '集合级认证：请求的 Auth 选「继承集合」时用这里的配置（Postman 导入的集合级 auth 就落在这）。'),
+    h('div', { class: 'cv-field' }, h('label', { class: 'form-label' }, '认证类型'), sel),
+  );
+  if (a.type === 'bearer') {
+    wrap.append(cvInput('Token', a.token, (v) => { a.token = v; save(); }, '{{token}} 也行'));
+  } else if (a.type === 'basic' || a.type === 'digest') {
+    wrap.append(cvInput('用户名', a.username, (v) => { a.username = v; save(); }));
+    wrap.append(cvInput('密码', a.password, (v) => { a.password = v; save(); }));
+  } else if (a.type === 'apikey') {
+    if (!a.apiKey) a.apiKey = { key: '', value: '', placement: 'header' };
+    const ap = a.apiKey;
+    const plSel = h('select', { class: 'text-input' },
+      h('option', { value: 'header' }, '加到 Header'),
+      h('option', { value: 'query' }, '加到 URL 查询参数'));
+    plSel.value = ap.placement === 'query' ? 'query' : 'header';
+    plSel.addEventListener('change', () => { ap.placement = plSel.value; save(); });
+    wrap.append(cvInput('Key（头名 / 参数名）', ap.key, (v) => { ap.key = v; save(); }));
+    wrap.append(cvInput('Value', ap.value, (v) => { ap.value = v; save(); }));
+    wrap.append(h('div', { class: 'cv-field' }, h('label', { class: 'form-label' }, '位置'), plSel));
+  } else if (a.type === 'oauth2') {
+    const o = a.oauth2 || (a.oauth2 = { mode: 'client_credentials', tokenUrl: '', authUrl: '', clientId: '', clientSecret: '', scope: '', redirectUri: 'http://127.0.0.1:18365/callback', accessToken: '', expiresAt: 0 });
+    const modeSel = h('select', { class: 'text-input' },
+      h('option', { value: 'client_credentials' }, '客户端凭证（client_credentials）'),
+      h('option', { value: 'authcode' }, '授权码（authorization_code，浏览器授权）'));
+    modeSel.value = o.mode === 'authcode' ? 'authcode' : 'client_credentials';
+    modeSel.addEventListener('change', () => { o.mode = modeSel.value; save(); renderWorkspace(); });
+    wrap.append(h('div', { class: 'cv-field' }, h('label', { class: 'form-label' }, '授权方式'), modeSel));
+    if (o.mode === 'authcode') wrap.append(cvInput('Auth URL（授权页）', o.authUrl, (v) => { o.authUrl = v; save(); }));
+    wrap.append(cvInput('Token URL', o.tokenUrl, (v) => { o.tokenUrl = v; save(); }, 'https://example.com/oauth/token'));
+    wrap.append(cvInput('Client ID', o.clientId, (v) => { o.clientId = v; save(); }));
+    wrap.append(cvInput('Client Secret', o.clientSecret, (v) => { o.clientSecret = v; save(); }));
+    wrap.append(cvInput('Scope', o.scope, (v) => { o.scope = v; save(); }));
+    if (o.mode === 'authcode') wrap.append(cvInput('Redirect URI', o.redirectUri, (v) => { o.redirectUri = v; save(); }));
+    wrap.append(h('div', { class: 'hint' }, 'OAuth2 取 token 在真正发请求时进行（桌面端自动）；在请求的 Auth 页也能单独配 OAuth2。'));
+  }
+  return wrap;
+}
+
+function renderCollectionScriptsPane(col) {
+  const pre = h('textarea', { class: 'body-textarea cv-script', spellcheck: 'false', placeholder: '集合级前置脚本：这个集合里每个请求发送前都会先跑这段（pm.* 语法）' });
+  pre.value = col.preRequestScript || '';
+  pre.addEventListener('input', () => { col.preRequestScript = pre.value; scheduleSave(); });
+  const post = h('textarea', { class: 'body-textarea cv-script', spellcheck: 'false', placeholder: '集合级测试脚本：每个请求响应回来都会跑这段（pm.test(...)）' });
+  post.value = col.testScript || '';
+  post.addEventListener('input', () => { col.testScript = post.value; scheduleSave(); });
+  return h('div', { class: 'cv-pane form-col' },
+    h('div', { class: 'hint' }, '执行顺序：环境前置 → 集合前置 → 文件夹前置 → 请求前置 → 发请求 → 请求测试 → 文件夹测试 → 集合测试。'),
+    h('label', { class: 'form-label' }, '集合前置脚本 (Pre-request)'), pre,
+    h('label', { class: 'form-label' }, '集合测试脚本 (Tests)'), post,
+  );
+}
+
+function renderCollectionVarsPane(col) {
+  if (!Array.isArray(col.variables)) col.variables = [];
+  const table = kvTable(col.variables, {
+    placeholderKey: '变量名',
+    placeholderValue: '值',
+    onChange: () => { scheduleSave(); renderTabs(); },
+  });
+  return h('div', { class: 'cv-pane form-col' },
+    h('div', { class: 'hint' }, '集合变量：请求里用 {{变量名}} 引用；优先级 本地 > 环境 > 集合 > 全局。取消勾选就是停用。'),
+    table,
+  );
+}
+
+function renderCollectionRunsPane(col) {
+  const rows = ((db.runHistory || {})[col.id]) || [];
+  const list = rows.length
+    ? h('div', { class: 'cv-runs' }, rows.map((r, idx) => h('div', { class: 'cv-run' + ((r.failed || r.failedTests) ? ' has-fail' : '') },
+      h('span', { class: 'cv-run-idx' }, '#' + (rows.length - idx)),
+      h('span', {}, new Date(r.ts).toLocaleString()),
+      h('span', {}, `${r.total ?? 0} 个请求 · 失败 ${r.failed ?? 0} · 失败断言 ${r.failedTests ?? 0}`),
+    )))
+    : h('div', { class: 'hint' }, '还没运行过这个集合。点「▶ 运行这个集合」跑一次，最近 5 次会记在这儿。');
+  return h('div', { class: 'cv-pane form-col' },
+    h('div', { class: 'cv-meta' }, h('span', {}, `共 ${countRequests(col.items)} 个请求`), h('span', {}, `最近 ${rows.length} 次运行`)),
+    h('button', { class: 'btn btn-primary', onclick: () => openRunnerModal(col.id) }, '▶ 运行这个集合'),
+    list,
+  );
 }
 
 // ---------------------------------------------------------------- 响应面板
@@ -2370,7 +2605,7 @@ function renderRespCookies(cookies) {
 
 function saveCurrent(tabArg) {
   const tab = tabArg || activeTab();
-  if (!tab) return;
+  if (!tab || tab.kind === 'col' || !tab.draft) return;
   if (tab.requestId && tab.collectionId) {
     const col = db.collections.find((c) => c.id === tab.collectionId);
     const req = col && findRequest(col.items, tab.requestId);
@@ -2855,9 +3090,10 @@ function renderRunnerRow(rec) {
   );
 }
 
-function openRunnerModal() {
+function openRunnerModal(presetColId) {
   if (!db.collections.length) { toast('还没有集合，无法运行', 'err'); return; }
   const colSel = h('select', { class: 'text-input' }, db.collections.map((c) => h('option', { value: c.id }, `${c.name}（${countRequests(c.items)} 个请求）`)));
+  if (presetColId && db.collections.some((c) => c.id === presetColId)) colSel.value = presetColId;
   const itersIn = h('input', { class: 'text-input', type: 'number', min: '1', max: '10000' });
   itersIn.value = '1';
   const delayIn = h('input', { class: 'text-input', type: 'number', min: '0', max: '60000' });
