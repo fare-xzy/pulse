@@ -835,3 +835,21 @@ select:not(.method-select):not(.bd-presets) option { color: var(--text); backgro
 .cv-note { margin-left: 116px; padding: 9px 12px; border: 1px dashed var(--line); border-radius: 10px; color: var(--muted); font-size: 12px; background: var(--panel-2); }
 .cv-empty { border: 1px dashed var(--line); border-radius: 12px; padding: 22px 16px; text-align: center; display: flex; flex-direction: column; gap: 4px; align-items: center; }
 .cv-empty-title { font-size: 13px; font-weight: 600; color: var(--text-2); }
+
+/* ---- raw 编辑器（行号 + JSON 高亮覆盖层 + 换行切换） ---- */
+.raw-toolbar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.raw-wrap-btn { height: 26px; font-size: 12px; }
+.raw-editor { display: flex; position: relative; min-height: 200px; height: 250px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--panel); overflow: hidden; }
+.raw-editor:focus-within { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft); }
+.raw-gutter { flex: 0 0 44px; padding: 10px 8px 10px 0; text-align: right; font-family: var(--mono); font-size: 12.5px; color: var(--dim); overflow: hidden; user-select: none; background: var(--panel-2); border-right: 1px solid var(--line-soft); }
+.raw-gutter-in { will-change: transform; }
+.raw-ln { line-height: 21px; }
+.raw-code-wrap { position: relative; flex: 1; min-width: 0; }
+.raw-hl { position: absolute; inset: 0; margin: 0; padding: 10px 12px; font-family: var(--mono); font-size: 12.5px; line-height: 21px; color: var(--text-2); overflow: hidden; white-space: pre; pointer-events: none; }
+.raw-hl.wrapped { white-space: pre-wrap; word-break: break-all; }
+.raw-hl code { font-family: inherit; }
+.raw-textarea { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; padding: 10px 12px; border: none; background: transparent; font-family: var(--mono); font-size: 12.5px; line-height: 21px; resize: none; outline: none; color: transparent; caret-color: var(--text); white-space: pre; overflow: auto; }
+.raw-textarea.wrapped { white-space: pre-wrap; word-break: break-all; }
+.raw-textarea::placeholder { color: var(--dim); -webkit-text-fill-color: var(--dim); }
+.raw-textarea::selection { background: rgba(15, 174, 134, 0.24); }
+.raw-mirror { position: fixed; left: -9999px; top: 0; visibility: hidden; pointer-events: none; white-space: pre-wrap; word-break: break-all; box-sizing: border-box; font-family: var(--mono); }

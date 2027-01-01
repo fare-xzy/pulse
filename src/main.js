@@ -1261,6 +1261,7 @@ function renderSubTabs(tab) {
 }
 
 function refreshSubtabs(tab) {
+  state.rawGutterSync = null;
   const bar = els.workspace.querySelector('.sub-tabs');
   if (bar) bar.replaceWith(renderSubTabs(tab));
   const pane = document.getElementById('req-pane');
@@ -1582,37 +1583,107 @@ function renderBodyPane(tab) {
   return wrap;
 }
 
+const rafFn = (fn) => (typeof requestAnimationFrame === 'function' ? requestAnimationFrame(fn) : setTimeout(fn, 16));
+
+function rawMirrorEl() {
+  let m = document.getElementById('raw-mirror');
+  if (!m) {
+    m = h('div', { id: 'raw-mirror', class: 'raw-mirror', 'aria-hidden': 'true' });
+    document.body.append(m);
+  }
+  return m;
+}
+
+/** raw 编辑器：行号 gutter + JSON 高亮 overlay + 换行 / 不换行切换 + Beautify */
 function renderRawPane(tab) {
   const d = tab.draft;
   const lang = rawLangOf(d);
+  const wrapped = state.rawWrap !== false;
 
   const ta = h('textarea', {
-    class: 'raw-textarea',
+    class: 'raw-textarea' + (wrapped ? ' wrapped' : ''),
     spellcheck: 'false',
     placeholder: lang === 'json' ? '{\n  "key": "value"\n}' : '请求体…',
   });
   ta.value = d.bodyText || '';
 
-  const gutter = h('div', { class: 'raw-gutter' });
-  const syncGutter = () => {
-    const lines = Math.max(1, (ta.value.match(/\n/g) || []).length + 1);
-    let out = '';
-    for (let i = 1; i <= lines; i += 1) out += i + '\n';
-    gutter.textContent = out;
-    gutter.scrollTop = ta.scrollTop;
+  const hlCode = h('code');
+  const hlPre = h('pre', { class: 'raw-hl' + (wrapped ? ' wrapped' : ''), 'aria-hidden': 'true' });
+  hlPre.append(hlCode);
+
+  const gutterIn = h('div', { class: 'raw-gutter-in' });
+  const gutter = h('div', { class: 'raw-gutter' }, gutterIn);
+
+  const hlHtml = (text) => (lang === 'json' ? highlightJson(text) : escapeHtml(text || ''));
+
+  const syncScroll = () => {
+    hlPre.scrollTop = ta.scrollTop;
+    hlPre.scrollLeft = ta.scrollLeft;
+    gutterIn.style.transform = `translateY(${-ta.scrollTop}px)`;
   };
-  ta.addEventListener('input', () => { d.bodyText = ta.value; syncGutter(); });
-  ta.addEventListener('scroll', () => { gutter.scrollTop = ta.scrollTop; });
-  syncGutter();
+
+  // 行号：不换行时每行固定行高；换行时用镜像层量出每个逻辑行被折成多高
+  const syncNumbers = () => {
+    const lines = ta.value.split('\n');
+    const out = [];
+    if (!wrapped) {
+      for (let i2 = 1; i2 <= lines.length; i2 += 1) out.push(`<div class="raw-ln">${i2}</div>`);
+      gutterIn.innerHTML = out.join('');
+      return;
+    }
+    const cs = window.getComputedStyle(ta);
+    const w = Math.max(40, ta.clientWidth - parseFloat(cs.paddingLeft || 0) - parseFloat(cs.paddingRight || 0));
+    const m = rawMirrorEl();
+    m.style.width = w + 'px';
+    m.style.fontFamily = cs.fontFamily;
+    m.style.fontSize = cs.fontSize;
+    m.style.lineHeight = cs.lineHeight;
+    m.style.letterSpacing = cs.letterSpacing;
+    m.innerHTML = lines.map((ln) => `<div>${ln ? escapeHtml(ln) : '\u200b'}</div>`).join('');
+    const kids = m.children;
+    for (let i2 = 0; i2 < lines.length; i2 += 1) {
+      const hgt = (kids[i2] && kids[i2].offsetHeight) || 21;
+      out.push(`<div class="raw-ln" style="height:${hgt}px">${i2 + 1}</div>`);
+    }
+    gutterIn.innerHTML = out.join('');
+  };
+
+  const paint = () => {
+    hlCode.innerHTML = hlHtml(ta.value) + '\n';
+    syncNumbers();
+    syncScroll();
+  };
+
+  let rafId = 0;
+  const schedule = () => {
+    if (rafId) return;
+    rafId = rafFn(() => { rafId = 0; paint(); });
+  };
+
+  ta.addEventListener('input', () => { d.bodyText = ta.value; schedule(); });
+  ta.addEventListener('scroll', syncScroll);
+  paint();
+  state.rawGutterSync = () => { if (state.rawWrap !== false) syncNumbers(); };
 
   const langSel = h('select', { class: 'raw-lang-select', title: 'raw 的内容类型（决定自动带的 Content-Type）' },
-    RAW_LANGS.map(([v, l]) => h('option', { value: v }, l)));
+    RAW_LANGS.map(([v2, l]) => h('option', { value: v2 }, l)));
   langSel.value = lang;
   langSel.addEventListener('change', () => {
     d.rawLang = langSel.value;
     d.bodyMode = d.rawLang === 'json' ? 'json' : 'text';
     refreshSubtabs(tab);
   });
+
+  const wrapChip = h('button', {
+    class: 'chip raw-wrap-btn' + (wrapped ? ' active' : ''),
+    title: wrapped ? '当前：长行自动折行（点一下改成不换行，横向滚动）' : '当前：不换行（点一下改成自动换行）',
+    onclick: () => {
+      state.rawWrap = !wrapped;
+      refreshSubtabs(tab);
+      const t2 = document.querySelector('.raw-textarea');
+      if (t2) t2.focus();
+    },
+  }, wrapped ? '换行：开' : '换行：关');
 
   const beautify = () => {
     const l = rawLangOf(d);
@@ -1622,13 +1693,13 @@ function renderRawPane(tab) {
       try {
         d.bodyText = JSON.stringify(JSON.parse(text), null, 2);
         ta.value = d.bodyText;
-        syncGutter();
+        paint();
         toast('已美化');
       } catch (e) { toast('JSON 格式有误: ' + e.message, 'err'); }
     } else if (l === 'xml' || l === 'html') {
       d.bodyText = formatXml(text);
       ta.value = d.bodyText;
-      syncGutter();
+      paint();
       toast('已美化');
     } else {
       toast('当前类型不支持美化（JSON / XML / HTML 可以）', 'err');
@@ -1638,9 +1709,13 @@ function renderRawPane(tab) {
   return h('div', { class: 'raw-wrap' },
     h('div', { class: 'raw-toolbar' },
       langSel,
+      wrapChip,
       h('button', { class: 'btn btn-ghost raw-beautify', title: '格式化（Beautify）', onclick: beautify }, 'Beautify'),
     ),
-    h('div', { class: 'raw-editor' }, gutter, ta),
+    h('div', { class: 'raw-editor' + (wrapped ? ' wrapped' : '') },
+      gutter,
+      h('div', { class: 'raw-code-wrap' }, hlPre, ta),
+    ),
   );
 }
 
@@ -3753,6 +3828,7 @@ async function init() {
   renderAll();
   if (!state.tabs.length) newTab();
   document.addEventListener('keydown', onGlobalKey);
+  window.addEventListener('resize', () => { if (state.rawGutterSync) state.rawGutterSync(); });
   wireCloseRequest();
   window.addEventListener('error', (e) => console.error('[pulse] 运行时错误', e.message));
   if (monitorTimer) clearInterval(monitorTimer);
