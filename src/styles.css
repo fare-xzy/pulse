@@ -853,3 +853,12 @@ select:not(.method-select):not(.bd-presets) option { color: var(--text); backgro
 .raw-textarea::placeholder { color: var(--dim); -webkit-text-fill-color: var(--dim); }
 .raw-textarea::selection { background: rgba(15, 174, 134, 0.24); }
 .raw-mirror { position: fixed; left: -9999px; top: 0; visibility: hidden; pointer-events: none; white-space: pre-wrap; word-break: break-all; box-sizing: border-box; font-family: var(--mono); }
+
+/* raw 编辑器：高亮开关 / 降级样式 */
+.raw-gutter-in { white-space: pre; }
+.raw-editor.wrapped .raw-gutter-in { white-space: normal; }
+.raw-editor:not(.has-hl) .raw-hl { display: none; }
+.raw-editor:not(.has-hl) .raw-textarea { color: var(--text-2); caret-color: var(--text); }
+.raw-editor.has-hl .raw-textarea { color: transparent; caret-color: var(--text); }
+.raw-big-hint { font-size: 11.5px; color: var(--muted); margin-right: auto; }
+.chip.disabled, .chip:disabled { opacity: 0.55; cursor: default; }

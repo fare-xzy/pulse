@@ -127,8 +127,26 @@ function recipeOf(draft) {
   };
 }
 
+function historyRecipeOf(d) {
+  const rec = cloneDraft(recipeOf(d));
+  const cap = 64000;
+  if (typeof rec.bodyText === 'string' && rec.bodyText.length > cap) {
+    rec.bodyText = rec.bodyText.slice(0, cap) + `\n…（已截断保存，原长 ${rec.bodyText.length} 字符）`;
+  }
+  return rec;
+}
+
 function cloneDraft(d) {
-  return JSON.parse(JSON.stringify(d));
+  const src = d || {};
+  const copyRows = (rows) => (Array.isArray(rows) ? rows.map((r) => ({ ...r })) : []);
+  const out = { ...src };
+  out.params = copyRows(src.params);
+  out.headers = copyRows(src.headers);
+  out.bodyForm = copyRows(src.bodyForm);
+  out.bodyMultipart = copyRows(src.bodyMultipart);
+  out.examples = Array.isArray(src.examples) ? src.examples.map((ex) => ({ ...ex, headers: Array.isArray(ex.headers) ? ex.headers.map((p) => [p[0], p[1]]) : [] })) : [];
+  out.auth = src.auth ? JSON.parse(JSON.stringify(src.auth)) : { type: 'none', token: '', username: '', password: '' };
+  return out;
 }
 
 // ---------------------------------------------------------------- 外壳
@@ -1013,17 +1031,45 @@ function doCloseTab(id) {
   renderWorkspace();
 }
 
+/** 两份 recipe 是否一样（逐字段比，避免大 body 反复 JSON.stringify 卡顿） */
+function recipesEqual(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const scalars = ['name', 'description', 'method', 'url', 'bodyMode', 'rawLang', 'bodyText', 'bodyFile', 'graphqlQuery', 'graphqlVariables', 'preRequestScript', 'testScript'];
+  for (const k of scalars) {
+    if ((a[k] ?? '') !== (b[k] ?? '')) return false;
+  }
+  for (const k of ['params', 'headers', 'bodyForm', 'bodyMultipart']) {
+    const x = a[k] || [];
+    const y = b[k] || [];
+    if (x.length !== y.length) return false;
+    for (let i = 0; i < x.length; i += 1) {
+      const p = x[i] || {};
+      const q = y[i] || {};
+      if ((p.key || '') !== (q.key || '')) return false;
+      if ((p.value ?? '') !== (q.value ?? '')) return false;
+      if ((p.enabled === false) !== (q.enabled === false)) return false;
+      if ((p.type || 'text') !== (q.type || 'text')) return false;
+      if ((p.filePath || '') !== (q.filePath || '')) return false;
+      if ((p.description || '') !== (q.description || '')) return false;
+    }
+  }
+  if (JSON.stringify(a.auth || null) !== JSON.stringify(b.auth || null)) return false;
+  if (JSON.stringify(a.examples || []) !== JSON.stringify(b.examples || [])) return false;
+  return true;
+}
+
 /** 标签页有没有未保存的修改：已挂集合的跟存盘版本比，新请求跟空白草稿比 */
 function isTabDirty(tab) {
   if (tab.kind === 'col' || !tab.draft) return false;
-  const snap = JSON.stringify(recipeOf(tab.draft));
+  const snap = recipeOf(tab.draft);
   if (tab.requestId && tab.collectionId) {
     const col = db.collections.find((c) => c.id === tab.collectionId);
     const req = col && findRequest(col.items, tab.requestId);
     if (!req) return true;
-    return JSON.stringify(recipeOf(req)) !== snap;
+    return !recipesEqual(recipeOf(req), snap);
   }
-  return JSON.stringify(recipeOf(newRequest())) !== snap;
+  return !recipesEqual(recipeOf(newRequest()), snap);
 }
 
 function updateTabDots() {
@@ -1594,27 +1640,31 @@ function rawMirrorEl() {
   return m;
 }
 
-/** raw 编辑器：行号 gutter + JSON 高亮 overlay + 换行 / 不换行切换 + Beautify */
+const RAW_HL_MAX = 150000;
+const RAW_WRAP_MAX_LINES = 2000;
+const RAW_WRAP_MAX_CHARS = 500000;
+
+/** raw 编辑器：行号 gutter + JSON 高亮 overlay + 换行 / 不换行切换 + Beautify（超大内容自动降级保流畅） */
 function renderRawPane(tab) {
   const d = tab.draft;
   const lang = rawLangOf(d);
   const wrapped = state.rawWrap !== false;
 
   const ta = h('textarea', {
-    class: 'raw-textarea' + (wrapped ? ' wrapped' : ''),
+    class: 'raw-textarea',
     spellcheck: 'false',
     placeholder: lang === 'json' ? '{\n  "key": "value"\n}' : '请求体…',
   });
   ta.value = d.bodyText || '';
 
   const hlCode = h('code');
-  const hlPre = h('pre', { class: 'raw-hl' + (wrapped ? ' wrapped' : ''), 'aria-hidden': 'true' });
+  const hlPre = h('pre', { class: 'raw-hl', 'aria-hidden': 'true' });
   hlPre.append(hlCode);
 
   const gutterIn = h('div', { class: 'raw-gutter-in' });
   const gutter = h('div', { class: 'raw-gutter' }, gutterIn);
-
-  const hlHtml = (text) => (lang === 'json' ? highlightJson(text) : escapeHtml(text || ''));
+  const hintEl = h('span', { class: 'raw-big-hint' });
+  const editor = h('div', { class: 'raw-editor' });
 
   const syncScroll = () => {
     hlPre.scrollTop = ta.scrollTop;
@@ -1622,13 +1672,13 @@ function renderRawPane(tab) {
     gutterIn.style.transform = `translateY(${-ta.scrollTop}px)`;
   };
 
-  // 行号：不换行时每行固定行高；换行时用镜像层量出每个逻辑行被折成多高
-  const syncNumbers = () => {
-    const lines = ta.value.split('\n');
-    const out = [];
-    if (!wrapped) {
-      for (let i2 = 1; i2 <= lines.length; i2 += 1) out.push(`<div class="raw-ln">${i2}</div>`);
-      gutterIn.innerHTML = out.join('');
+  // 行号：不换行时用一个 pre 文本（超快）；换行时（行数有限）用镜像层量每个逻辑行折成多高
+  const syncNumbers = (useWrap, lines) => {
+    if (!useWrap) {
+      const out = [];
+      for (let i2 = 1; i2 <= lines.length; i2 += 1) out.push(i2);
+      gutterIn.textContent = out.join('\n') + '\n';
+      gutterIn.style.height = '';
       return;
     }
     const cs = window.getComputedStyle(ta);
@@ -1641,6 +1691,7 @@ function renderRawPane(tab) {
     m.style.letterSpacing = cs.letterSpacing;
     m.innerHTML = lines.map((ln) => `<div>${ln ? escapeHtml(ln) : '\u200b'}</div>`).join('');
     const kids = m.children;
+    const out = [];
     for (let i2 = 0; i2 < lines.length; i2 += 1) {
       const hgt = (kids[i2] && kids[i2].offsetHeight) || 21;
       out.push(`<div class="raw-ln" style="height:${hgt}px">${i2 + 1}</div>`);
@@ -1649,9 +1700,33 @@ function renderRawPane(tab) {
   };
 
   const paint = () => {
-    hlCode.innerHTML = hlHtml(ta.value) + '\n';
-    syncNumbers();
+    const text = ta.value;
+    const lines = text.split('\n');
+    const canHl = lang === 'json' && text.length <= RAW_HL_MAX;
+    const wrapOk = lines.length <= RAW_WRAP_MAX_LINES && text.length <= RAW_WRAP_MAX_CHARS;
+    const useWrap = wrapped && wrapOk;
+
+    editor.classList.toggle('has-hl', canHl);
+    editor.classList.toggle('wrapped', useWrap);
+    ta.classList.toggle('wrapped', useWrap);
+    hlPre.classList.toggle('wrapped', useWrap);
+    if (canHl) hlCode.innerHTML = highlightJson(text) + '\n';
+    else if (hlCode.innerHTML) hlCode.innerHTML = '';
+
+    syncNumbers(useWrap, lines);
     syncScroll();
+
+    // 降级提示
+    const notes = [];
+    if (lang === 'json' && !canHl) notes.push('内容较大，已关闭语法高亮');
+    if (wrapped && !wrapOk) notes.push(`内容较大（${lines.length} 行），已改为不换行显示`);
+    hintEl.textContent = notes.join('；');
+    wrapBtn.disabled = !wrapOk;
+    wrapBtn.classList.toggle('disabled', !wrapOk);
+    wrapBtn.textContent = wrapOk ? (wrapped ? '换行：开' : '换行：关') : '换行：不可用';
+    wrapBtn.title = wrapOk
+      ? (wrapped ? '当前：长行自动折行（点一下改成不换行，横向滚动）' : '当前：不换行（点一下改成自动换行）')
+      : '内容太大，暂不支持折行（关闭高亮 + 不换行以保证流畅）';
   };
 
   let rafId = 0;
@@ -1662,8 +1737,6 @@ function renderRawPane(tab) {
 
   ta.addEventListener('input', () => { d.bodyText = ta.value; schedule(); });
   ta.addEventListener('scroll', syncScroll);
-  paint();
-  state.rawGutterSync = () => { if (state.rawWrap !== false) syncNumbers(); };
 
   const langSel = h('select', { class: 'raw-lang-select', title: 'raw 的内容类型（决定自动带的 Content-Type）' },
     RAW_LANGS.map(([v2, l]) => h('option', { value: v2 }, l)));
@@ -1674,10 +1747,10 @@ function renderRawPane(tab) {
     refreshSubtabs(tab);
   });
 
-  const wrapChip = h('button', {
+  const wrapBtn = h('button', {
     class: 'chip raw-wrap-btn' + (wrapped ? ' active' : ''),
-    title: wrapped ? '当前：长行自动折行（点一下改成不换行，横向滚动）' : '当前：不换行（点一下改成自动换行）',
     onclick: () => {
+      if (wrapBtn.disabled) return;
       state.rawWrap = !wrapped;
       refreshSubtabs(tab);
       const t2 = document.querySelector('.raw-textarea');
@@ -1706,16 +1779,18 @@ function renderRawPane(tab) {
     }
   };
 
+  editor.append(gutter, h('div', { class: 'raw-code-wrap' }, hlPre, ta));
+  paint();
+  state.rawGutterSync = () => { if (state.rawWrap !== false) { const t3 = ta.value; const lines = t3.split('\n'); if (lines.length <= RAW_WRAP_MAX_LINES && t3.length <= RAW_WRAP_MAX_CHARS) syncNumbers(true, lines); } };
+
   return h('div', { class: 'raw-wrap' },
     h('div', { class: 'raw-toolbar' },
+      hintEl,
       langSel,
-      wrapChip,
+      wrapBtn,
       h('button', { class: 'btn btn-ghost raw-beautify', title: '格式化（Beautify）', onclick: beautify }, 'Beautify'),
     ),
-    h('div', { class: 'raw-editor' + (wrapped ? ' wrapped' : '') },
-      gutter,
-      h('div', { class: 'raw-code-wrap' }, hlPre, ta),
-    ),
+    editor,
   );
 }
 
@@ -2158,7 +2233,7 @@ async function sendActive(opts = {}) {
     status: resp.status,
     ok: resp.ok,
     durationMs: resp.durationMs,
-    request: JSON.parse(JSON.stringify(recipeOf(d))),
+    request: historyRecipeOf(d),
   });
   clampHistory();
   scheduleSave();

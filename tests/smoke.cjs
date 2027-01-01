@@ -194,6 +194,36 @@ console.error = (...a) => { errors.push(a.join(' ')); origErr(...a); };
   d.querySelector('.raw-wrap-btn').click();
   await new Promise((r) => setTimeout(r, 30));
   check('再点回到换行', d.querySelector('.raw-wrap-btn').textContent === '换行：开' && d.querySelector('.raw-textarea').classList.contains('wrapped'));
+
+  // 超大 JSON：自动降级（关高亮 / 强制不换行 / 提示），打开不卡
+  const bigLines = ['{'];
+  for (let bi = 0; bi < 2500; bi += 1) bigLines.push(`  "k${bi}": "v${bi}",`);
+  bigLines.push('  "end": 1');
+  bigLines.push('}');
+  const bigJson = bigLines.join('\n');
+  const rawTaBig = d.querySelector('.raw-textarea');
+  rawTaBig.value = bigJson;
+  rawTaBig.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 60));
+  check('超大行数自动降级：强制不换行 + 提示 + 换行按钮禁用', d.querySelector('.raw-big-hint').textContent.includes('已改为不换行')
+    && !d.querySelector('.raw-textarea').classList.contains('wrapped')
+    && d.querySelector('.raw-wrap-btn').disabled === true
+    && d.querySelector('.raw-wrap-btn').textContent === '换行：不可用');
+  check('超大降级后行号仍是全部行（单文本 pre）', d.querySelector('.raw-gutter-in').textContent.trimEnd().split('\n').length === bigJson.split('\n').length);
+  // 超大字符（单行 200KB）：关高亮（仍可折行）
+  rawTaBig.value = '{"big":"' + 'x'.repeat(200000) + '"}';
+  rawTaBig.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 80));
+  check('超大字符自动关高亮（提示 + 仍可折行）', d.querySelector('.raw-big-hint').textContent.includes('已关闭语法高亮')
+    && !d.querySelector('.raw-editor').classList.contains('has-hl')
+    && d.querySelector('.raw-wrap-btn').disabled === false
+    && d.querySelector('.raw-textarea').classList.contains('wrapped'));
+  rawTaBig.value = '{"a":1}';
+  rawTaBig.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 60));
+  check('换回小内容恢复高亮 + 换行', d.querySelector('.raw-editor').classList.contains('has-hl')
+    && d.querySelector('.raw-textarea').classList.contains('wrapped')
+    && d.querySelector('.raw-wrap-btn').disabled === false && d.querySelector('.raw-big-hint').textContent === '');
   // 切换类型到 JavaScript → bodyMode 变 text + rawLang=javascript
   const langSel = d.querySelector('.raw-lang-select');
   langSel.value = 'javascript';
