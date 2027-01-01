@@ -40,6 +40,7 @@ const state = {
   sideQuery: '',
   histQuery: '',
   theme: 'auto',
+  ctxMenu: null,
 };
 
 // ---------------------------------------------------------------- 图标 & 主题
@@ -302,7 +303,7 @@ function renderCollections(root) {
         if (!hay.includes(q)) continue;
         count += 1;
         root.append(
-          h('div', { class: 'req-item search-item', title: req.url || '', onclick: () => openFromCollection(col.id, req) },
+          h('div', { class: 'req-item search-item', title: req.url || '', onclick: () => openFromCollection(col.id, req), oncontextmenu: (e) => openRequestMenu(e, col, req) },
             methodBadge(req.method),
             h('span', { class: 'req-name' }, req.name || req.url || '未命名'),
             h('span', { class: 'search-col' }, col.name),
@@ -326,6 +327,7 @@ function renderCollections(root) {
       h('button', { class: 'icon-btn', title: '集合设置（名称 / 描述 / 集合级脚本）', onclick: (e) => { e.stopPropagation(); openCollectionSettingsModal(col); } }, '⚙'),
       h('button', { class: 'icon-btn', title: '删除集合', onclick: (e) => { e.stopPropagation(); confirmDeleteCollection(col); } }, '✕'),
     );
+    colHead.addEventListener('contextmenu', (e) => openCollectionMenu(e, col));
     wireDrop(colHead, (dg) => moveItemTo(dg.colId, dg.item, col.id, col.items, col.items.length));
     root.append(colHead);
     if (open) renderItemList(root, col, col.items, 0);
@@ -412,6 +414,7 @@ function renderItemList(root, col, items, depth) {
         h('span', { class: 'col-count' }, String(countRequests(it.items))),
         h('button', { class: 'icon-btn', title: '删除文件夹', onclick: (e) => { e.stopPropagation(); confirmDeleteItem(col, it); } }, '✕'),
       );
+      folderRow.addEventListener('contextmenu', (e) => openFolderMenu(e, col, it));
       wireDrag(folderRow, col.id, it);
       wireDrop(folderRow, (dg) => moveItemTo(dg.colId, dg.item, col.id, it.items, it.items.length));
       root.append(folderRow);
@@ -422,6 +425,7 @@ function renderItemList(root, col, items, depth) {
         h('span', { class: 'req-name' }, it.name || it.url || '未命名'),
         h('button', { class: 'icon-btn req-del', title: '删除请求', onclick: (e) => { e.stopPropagation(); deleteRequest(col, it); } }, '✕'),
       );
+      reqRow.addEventListener('contextmenu', (e) => openRequestMenu(e, col, it));
       wireDrag(reqRow, col.id, it);
       wireDrop(reqRow, (dg) => {
         const loc = locateItem(col, it.id);
@@ -766,6 +770,126 @@ function openMockModal() {
   openModal('Mock Server', content, { width: 620 });
 }
 
+// ---------------------------------------------------------------- 右键菜单 & 导出
+
+function closeContextMenu() {
+  if (state.ctxMenu && state.ctxMenu.parentNode) state.ctxMenu.remove();
+  state.ctxMenu = null;
+}
+
+function openContextMenu(ev, items) {
+  if (ev && ev.preventDefault) ev.preventDefault();
+  if (ev && ev.stopPropagation) ev.stopPropagation();
+  closeContextMenu();
+  const menu = h('div', { class: 'ctx-menu', onclick: (e) => e.stopPropagation() });
+  for (const it of items) {
+    if (!it) continue;
+    if (it.sep) { menu.append(h('div', { class: 'ctx-sep' })); continue; }
+    menu.append(h('button', {
+      class: 'ctx-item' + (it.danger ? ' danger' : ''),
+      onclick: () => { closeContextMenu(); if (it.onclick) it.onclick(); },
+    }, it.label));
+  }
+  document.body.append(menu);
+  const rect = menu.getBoundingClientRect();
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 800;
+  const x = Math.max(4, Math.min((ev && ev.clientX) || 0, vw - rect.width - 8));
+  const y = Math.max(4, Math.min((ev && ev.clientY) || 0, vh - rect.height - 8));
+  menu.style.left = x + 'px';
+  menu.style.top = y + 'px';
+  state.ctxMenu = menu;
+  const onDown = (e2) => {
+    if (state.ctxMenu && !state.ctxMenu.contains(e2.target)) {
+      closeContextMenu();
+      document.removeEventListener('mousedown', onDown, true);
+    }
+  };
+  const onKey = (e2) => {
+    if (e2.key === 'Escape') {
+      closeContextMenu();
+      document.removeEventListener('keydown', onKey, true);
+    }
+  };
+  setTimeout(() => {
+    document.addEventListener('mousedown', onDown, true);
+    document.addEventListener('keydown', onKey, true);
+  }, 0);
+}
+
+function safeName(s2, fallback) {
+  return String(s2 || fallback || 'export').replace(/[\\/:*?"<>|]+/g, '_').trim() || (fallback || 'export');
+}
+
+/** 导出一个集合（或截取的子集合）为 Postman v2.1 JSON 文件 */
+async function exportPostmanJsonFile(col, fileName) {
+  try {
+    const path = await api.saveJsonFileDialog(fileName || `${safeName(col.name, 'collection')}.postman_collection.json`);
+    if (!path) return;
+    await api.writeTextFile(path, JSON.stringify(toPostman(col), null, 2));
+    toast('已导出到 ' + path);
+  } catch (e) {
+    toast('导出失败: ' + (e && e.message ? e.message : e), 'err');
+  }
+}
+
+async function exportDocFile(col, kind) {
+  try {
+    const ext = kind === 'html' ? 'html' : 'md';
+    const path = await api.saveTextFileDialog(`${safeName(col.name, 'collection')}.${ext}`);
+    if (!path) return;
+    await api.writeTextFile(path, kind === 'html' ? toHtmlDoc(col) : toMarkdown(col));
+    toast('已导出文档: ' + path);
+  } catch (e) {
+    toast('导出失败: ' + (e && e.message ? e.message : e), 'err');
+  }
+}
+
+/** 把单个请求 / 文件夹包成只含它的集合（保留集合级变量与认证，方便单独再导入） */
+function wrapAsCollection(col, items, name) {
+  return { ...col, id: uid(), name: name || col.name || 'export', items };
+}
+
+async function copyRequestCurl(col, req) {
+  try {
+    const vars = activeVars(col.id);
+    const built = await buildRequest(req, vars);
+    if (await api.copyText(toCurl(built))) toast('已复制为 cURL');
+  } catch (e) {
+    toast('生成失败: ' + (e && e.message ? e.message : e), 'err');
+  }
+}
+
+function openCollectionMenu(ev, col) {
+  openContextMenu(ev, [
+    { label: '导出 Postman 集合（JSON）…', onclick: () => exportPostmanJsonFile(col) },
+    { label: '导出文档（Markdown）…', onclick: () => exportDocFile(col, 'md') },
+    { label: '导出文档（HTML）…', onclick: () => exportDocFile(col, 'html') },
+    { label: '导出面板…', onclick: openExportModal },
+    { sep: true },
+    { label: '集合设置（名称 / 描述 / 脚本）…', onclick: () => openCollectionSettingsModal(col) },
+    { sep: true },
+    { label: '删除集合', danger: true, onclick: () => confirmDeleteCollection(col) },
+  ]);
+}
+
+function openRequestMenu(ev, col, req) {
+  openContextMenu(ev, [
+    { label: '导出请求（Postman JSON）…', onclick: () => exportPostmanJsonFile(wrapAsCollection(col, [req], req.name || 'request'), `${safeName(req.name || req.url, 'request')}.postman_collection.json`) },
+    { label: '复制为 cURL', onclick: () => copyRequestCurl(col, req) },
+    { sep: true },
+    { label: '删除请求', danger: true, onclick: () => deleteRequest(col, req) },
+  ]);
+}
+
+function openFolderMenu(ev, col, folder) {
+  openContextMenu(ev, [
+    { label: '导出文件夹（Postman JSON）…', onclick: () => exportPostmanJsonFile(wrapAsCollection(col, [folder], folder.name || 'folder'), `${safeName(folder.name, 'folder')}.postman_collection.json`) },
+    { sep: true },
+    { label: '删除文件夹', danger: true, onclick: () => confirmDeleteItem(col, folder) },
+  ]);
+}
+
 function openExportModal() {
   if (!db.collections.length) { toast('还没有可导出的集合', 'err'); return; }
   const sel = h('select', { class: 'text-input' }, db.collections.map((c) => h('option', { value: c.id }, c.name)));
@@ -776,23 +900,13 @@ function openExportModal() {
       h('button', { class: 'btn', onclick: closeModal }, '取消'),
       h('button', { class: 'btn', onclick: async () => {
         const col = db.collections.find((c) => c.id === sel.value);
-        const path = await api.saveTextFileDialog(`${col.name || 'collection'}.md`);
-        if (!path) return;
-        try {
-          await api.writeTextFile(path, toMarkdown(col));
-          toast('已导出文档: ' + path);
-          closeModal();
-        } catch (e) { toast('导出失败: ' + (e && e.message ? e.message : e), 'err'); }
+        await exportDocFile(col, 'md');
+        closeModal();
       } }, '导出文档 (Markdown)'),
       h('button', { class: 'btn', onclick: async () => {
         const col = db.collections.find((c) => c.id === sel.value);
-        const path = await api.saveTextFileDialog(`${col.name || 'collection'}.html`);
-        if (!path) return;
-        try {
-          await api.writeTextFile(path, toHtmlDoc(col));
-          toast('已导出文档: ' + path);
-          closeModal();
-        } catch (e) { toast('导出失败: ' + (e && e.message ? e.message : e), 'err'); }
+        await exportDocFile(col, 'html');
+        closeModal();
       } }, '导出文档 (HTML)'),
       h('button', { class: 'btn', onclick: async () => {
         const col = db.collections.find((c) => c.id === sel.value);
@@ -800,15 +914,8 @@ function openExportModal() {
       } }, '复制 JSON'),
       h('button', { class: 'btn btn-primary', onclick: async () => {
         const col = db.collections.find((c) => c.id === sel.value);
-        const path = await api.saveJsonFileDialog(`${col.name || 'collection'}.postman_collection.json`);
-        if (!path) return;
-        try {
-          await api.writeTextFile(path, JSON.stringify(toPostman(col), null, 2));
-          toast('已导出到 ' + path);
-          closeModal();
-        } catch (e) {
-          toast('导出失败: ' + (e && e.message ? e.message : e), 'err');
-        }
+        await exportPostmanJsonFile(col);
+        closeModal();
       } }, '保存到文件…'),
     ),
   );

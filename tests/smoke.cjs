@@ -45,7 +45,7 @@ window.__TAURI__ = {
     },
   },
   clipboardManager: { writeText: async () => {} },
-  dialog: { open: async () => window.__nextFile || '/tmp/upload.txt', save: async () => null },
+  dialog: { open: async () => window.__nextFile || '/tmp/upload.txt', save: async () => window.__nextSave || '/tmp/out.json' },
 };
 
 const errors = [];
@@ -474,6 +474,56 @@ pm.test('返回 hello', () => pm.expect(pm.response.json().hello).to.equal('worl
   check('压测状态码分布 200: 6', (d.querySelector('.load-dist') || {}).textContent.includes('200: 6'));
   check('压测导出按钮出现', [...d.querySelectorAll('.load-exports .btn')].length === 2);
   d.querySelector('.modal-head .icon-btn').click();
+
+  // ---- 右键菜单：集合 / 请求 / 文件夹 导出 ----
+  const mkCtx = (el) => el.dispatchEvent(new dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 30, clientY: 40 }));
+  const ctxLabels = () => [...d.querySelectorAll('.ctx-menu .ctx-item')].map((b) => b.textContent);
+  const lastWrite = () => {
+    const w = calls.filter(([c]) => c === 'write_text_file').pop();
+    return w ? w[1] : null;
+  };
+
+  // 集合右键
+  const colHeadEl = d.querySelector('.col-head:not(.folder-head)');
+  mkCtx(colHeadEl);
+  await new Promise((r) => setTimeout(r, 20));
+  const colCtx = ctxLabels();
+  check('集合右键菜单出现（导出 JSON / 文档 / 设置 / 删除）', colCtx.length === 6
+    && colCtx[0].includes('导出 Postman 集合') && colCtx[1].includes('Markdown') && colCtx[2].includes('HTML')
+    && colCtx.includes('删除集合'));
+  d.querySelector('.ctx-menu .ctx-item').click();
+  await new Promise((r) => setTimeout(r, 40));
+  const colWrite = lastWrite();
+  check('集合右键导出 Postman JSON 写入文件', !!colWrite && colWrite.path === '/tmp/out.json'
+    && (() => { const j = JSON.parse(colWrite.content); return j.info.schema.includes('v2.1') && Array.isArray(j.item) && j.item.length >= 1; })());
+  check('点完菜单自动关掉', !d.querySelector('.ctx-menu'));
+
+  // 请求右键
+  const reqEl = d.querySelector('.req-item');
+  const reqName = reqEl.querySelector('.req-name').textContent;
+  mkCtx(reqEl);
+  await new Promise((r) => setTimeout(r, 20));
+  const reqCtx = ctxLabels();
+  check('请求右键菜单（导出请求 / 复制 cURL / 删除）', reqCtx.length === 3
+    && reqCtx[0].includes('导出请求') && reqCtx[1] === '复制为 cURL' && reqCtx[2] === '删除请求');
+  d.querySelector('.ctx-menu .ctx-item').click();
+  await new Promise((r) => setTimeout(r, 40));
+  const reqWrite = lastWrite();
+  check('单个请求右键导出（集合只含这一个请求）', !!reqWrite && reqWrite.path === '/tmp/out.json'
+    && (() => { const j = JSON.parse(reqWrite.content); return j.item.length === 1 && j.item[0].name === reqName; })());
+
+  // 文件夹右键
+  const folderEl = d.querySelector('.folder-head');
+  if (folderEl) {
+    mkCtx(folderEl);
+    await new Promise((r) => setTimeout(r, 20));
+    const fCtx = ctxLabels();
+    check('文件夹右键菜单（导出文件夹 / 删除）', fCtx.length === 2 && fCtx[0].includes('导出文件夹') && fCtx[1] === '删除文件夹');
+    d.querySelector('.ctx-menu .ctx-item').click();
+    await new Promise((r) => setTimeout(r, 40));
+    const fWrite = lastWrite();
+    check('文件夹右键导出（item[0] 是文件夹）', !!fWrite && (() => { const j = JSON.parse(fWrite.content); return j.item.length === 1 && Array.isArray(j.item[0].item); })());
+  }
 
   check('toast-root 无残留报错', errors.length === 0);
   if (errors.length) console.log('ERRORS:', errors);
