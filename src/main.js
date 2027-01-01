@@ -845,9 +845,9 @@ async function exportDocFile(col, kind) {
   }
 }
 
-/** 把单个请求 / 文件夹包成只含它的集合（保留集合级变量与认证，方便单独再导入） */
-function wrapAsCollection(col, items, name) {
-  return { ...col, id: uid(), name: name || col.name || 'export', items };
+/** 把单个请求 / 文件夹包成只含它的集合：集合的名称/描述/变量/脚本/认证原样保留，只把 items 换成子集 */
+function wrapAsCollection(col, items) {
+  return { ...col, id: uid(), items };
 }
 
 async function copyRequestCurl(col, req) {
@@ -875,7 +875,7 @@ function openCollectionMenu(ev, col) {
 
 function openRequestMenu(ev, col, req) {
   openContextMenu(ev, [
-    { label: '导出请求（Postman JSON）…', onclick: () => exportPostmanJsonFile(wrapAsCollection(col, [req], req.name || 'request'), `${safeName(req.name || req.url, 'request')}.postman_collection.json`) },
+    { label: '导出请求（Postman JSON）…', onclick: () => exportPostmanJsonFile(wrapAsCollection(col, [req]), `${safeName(req.name || req.url, 'request')}.postman_collection.json`) },
     { label: '复制为 cURL', onclick: () => copyRequestCurl(col, req) },
     { sep: true },
     { label: '删除请求', danger: true, onclick: () => deleteRequest(col, req) },
@@ -884,7 +884,7 @@ function openRequestMenu(ev, col, req) {
 
 function openFolderMenu(ev, col, folder) {
   openContextMenu(ev, [
-    { label: '导出文件夹（Postman JSON）…', onclick: () => exportPostmanJsonFile(wrapAsCollection(col, [folder], folder.name || 'folder'), `${safeName(folder.name, 'folder')}.postman_collection.json`) },
+    { label: '导出文件夹（Postman JSON）…', onclick: () => exportPostmanJsonFile(wrapAsCollection(col, [folder]), `${safeName(folder.name, 'folder')}.postman_collection.json`) },
     { sep: true },
     { label: '删除文件夹', danger: true, onclick: () => confirmDeleteItem(col, folder) },
   ]);

@@ -498,6 +498,15 @@ pm.test('返回 hello', () => pm.expect(pm.response.json().hello).to.equal('worl
     && (() => { const j = JSON.parse(colWrite.content); return j.info.schema.includes('v2.1') && Array.isArray(j.item) && j.item.length >= 1; })());
   check('点完菜单自动关掉', !d.querySelector('.ctx-menu'));
 
+  // 给集合补上「默认的东西」：描述 / 变量 / 集合级脚本 / 集合级认证
+  const storeMod = await import(srcUrl('store.js'));
+  const col0 = storeMod.db.collections[0];
+  col0.description = '集合描述';
+  col0.variables = [{ key: 'base_url', value: 'https://httpbin.org', enabled: true }];
+  col0.preRequestScript = 'console.log("col pre")';
+  col0.testScript = 'pm.test("col test", () => {})';
+  col0.auth = { type: 'bearer', token: 'COLTOKEN' };
+
   // 请求右键
   const reqEl = d.querySelector('.req-item');
   const reqName = reqEl.querySelector('.req-name').textContent;
@@ -511,10 +520,23 @@ pm.test('返回 hello', () => pm.expect(pm.response.json().hello).to.equal('worl
   const reqWrite = lastWrite();
   check('单个请求右键导出（集合只含这一个请求）', !!reqWrite && reqWrite.path === '/tmp/out.json'
     && (() => { const j = JSON.parse(reqWrite.content); return j.item.length === 1 && j.item[0].name === reqName; })());
+  check('单请求导出带集合默认（名/描述/变量/脚本/认证）', (() => {
+    const j = JSON.parse(reqWrite.content);
+    return j.info.name === col0.name && j.info.description === '集合描述'
+      && Array.isArray(j.variable) && j.variable.length === 1 && j.variable[0].key === 'base_url'
+      && Array.isArray(j.event) && j.event.length === 2
+      && j.auth && j.auth.type === 'bearer' && j.auth.bearer.some((x) => x.value === 'COLTOKEN')
+      && j.item.length === 1;
+  })());
 
   // 文件夹右键
   const folderEl = d.querySelector('.folder-head');
   if (folderEl) {
+    const folderCol = storeMod.db.collections.find((c) => (c.items || []).some((it) => Array.isArray(it.items) && it.items.some((x) => x.name === '健康检查')))
+      || storeMod.db.collections[1];
+    folderCol.description = '文件夹所属集合';
+    folderCol.variables = [{ key: 'host', value: 'https://h', enabled: true }];
+    folderCol.preRequestScript = 'console.log("fc")';
     mkCtx(folderEl);
     await new Promise((r) => setTimeout(r, 20));
     const fCtx = ctxLabels();
@@ -522,7 +544,12 @@ pm.test('返回 hello', () => pm.expect(pm.response.json().hello).to.equal('worl
     d.querySelector('.ctx-menu .ctx-item').click();
     await new Promise((r) => setTimeout(r, 40));
     const fWrite = lastWrite();
-    check('文件夹右键导出（item[0] 是文件夹）', !!fWrite && (() => { const j = JSON.parse(fWrite.content); return j.item.length === 1 && Array.isArray(j.item[0].item); })());
+    check('文件夹右键导出（item[0] 是文件夹 + 集合默认保留）', !!fWrite && (() => {
+      const j = JSON.parse(fWrite.content);
+      return j.item.length === 1 && Array.isArray(j.item[0].item)
+        && j.info.name === folderCol.name && j.info.description === '文件夹所属集合'
+        && j.variable.some((v) => v.key === 'host') && j.event.some((e) => e.listen === 'prerequest');
+    })());
   }
 
   check('toast-root 无残留报错', errors.length === 0);
