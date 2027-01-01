@@ -2174,18 +2174,8 @@ function renderCollectionView(tab) {
     h('button', { class: 'btn btn-ghost', title: '导出为 Postman Collection JSON', onclick: () => exportPostmanJsonFile(col) }, '导出 Postman'),
     h('button', { class: 'btn btn-primary', onclick: () => openRunnerModal(col.id) }, '▶ 运行集合'),
   );
-  let body;
-  if (sub === 'auth') body = renderCollectionAuthPane(col);
-  else if (sub === 'scripts') body = renderCollectionScriptsPane(col);
-  else if (sub === 'variables') body = renderCollectionVarsPane(col);
-  else if (sub === 'runs') body = renderCollectionRunsPane(col);
-  else body = renderCollectionOverview(col);
-  return h('div', { class: 'colview' }, h('div', { class: 'cv-head' }, cvTabs, tools), h('div', { class: 'cv-body' }, body));
-}
 
-function renderCollectionOverview(col) {
-  const reqCount = countRequests(col.items);
-  const varCount = (col.variables || []).length;
+  // hero：集合头像 + 可改名标题 + meta 胶囊
   const nameIn = h('input', { class: 'cv-title', spellcheck: 'false', placeholder: '集合名称' });
   nameIn.value = col.name || '';
   nameIn.addEventListener('change', () => {
@@ -2198,6 +2188,35 @@ function renderCollectionOverview(col) {
     renderTabs();
     toast('集合已改名');
   });
+  const scriptCount = ((col.preRequestScript || '').trim() ? 1 : 0) + ((col.testScript || '').trim() ? 1 : 0);
+  const authText = col.auth && col.auth.type && col.auth.type !== 'none' && col.auth.type !== 'inherit'
+    ? `集合级认证 ${col.auth.type}` : '无集合级认证';
+  const hero = h('div', { class: 'cv-hero' },
+    h('div', { class: 'cv-avatar' }, icon('collectionSmall')),
+    h('div', { class: 'cv-hero-main' },
+      nameIn,
+      h('div', { class: 'cv-meta' },
+        h('span', {}, `${countRequests(col.items)} 个请求`),
+        h('span', {}, `${col.variables.length} 个变量`),
+        h('span', {}, scriptCount ? `${scriptCount} 段集合级脚本` : '无集合级脚本'),
+        h('span', {}, authText),
+      ),
+    ),
+  );
+
+  let body;
+  if (sub === 'auth') body = renderCollectionAuthPane(col);
+  else if (sub === 'scripts') body = renderCollectionScriptsPane(col);
+  else if (sub === 'variables') body = renderCollectionVarsPane(col);
+  else if (sub === 'runs') body = renderCollectionRunsPane(col);
+  else body = renderCollectionOverview(col);
+  return h('div', { class: 'colview' },
+    h('div', { class: 'cv-head' }, cvTabs, tools),
+    h('div', { class: 'cv-body' }, hero, h('div', { class: 'cv-content' }, body)),
+  );
+}
+
+function renderCollectionOverview(col) {
   const descIn = h('textarea', { class: 'cv-desc', spellcheck: 'false', placeholder: '给集合加一个描述，说明它管哪块业务、怎么用（就是 Postman 的 Overview 里的 description）' });
   descIn.value = col.description || '';
   descIn.addEventListener('change', () => {
@@ -2205,22 +2224,16 @@ function renderCollectionOverview(col) {
     scheduleSave();
     toast('描述已保存');
   });
-  const authText = col.auth && col.auth.type && col.auth.type !== 'none' && col.auth.type !== 'inherit'
-    ? `集合级认证 ${col.auth.type}` : '无集合级认证';
-  const scriptCount = ((col.preRequestScript || '').trim() ? 1 : 0) + ((col.testScript || '').trim() ? 1 : 0);
-  return h('div', { class: 'cv-overview' },
-    nameIn,
-    h('div', { class: 'cv-meta' },
-      h('span', {}, `${reqCount} 个请求`),
-      h('span', {}, `${varCount} 个变量`),
-      h('span', {}, scriptCount ? `${scriptCount} 段集合级脚本` : '无集合级脚本'),
-      h('span', {}, authText),
+  return h('div', { class: 'cv-pane' },
+    cvCard('集合描述', '写在 Overview 上，导出文档（Markdown / HTML）时会带进去', descIn),
+    cvCard('文档与导出', '一份文档贯穿整个集合：所有请求的参数、Body、脚本、示例都会列出来',
+      h('div', { class: 'cv-doc-actions' },
+        h('button', { class: 'cv-link', onclick: () => previewCollectionDoc(col) }, '查看完整文档 →'),
+        h('button', { class: 'btn btn-ghost', onclick: () => exportDocFile(col, 'md') }, '导出 Markdown'),
+        h('button', { class: 'btn btn-ghost', onclick: () => exportDocFile(col, 'html') }, '导出 HTML'),
+      ),
+      h('div', { class: 'hint' }, '侧栏右键集合也能直接导出 Postman JSON；「运行集合」走 Runner（并发 / 迭代 / 数据驱动 / 报告）。'),
     ),
-    descIn,
-    h('div', { class: 'cv-actions' },
-      h('button', { class: 'cv-link', onclick: () => previewCollectionDoc(col) }, '查看完整文档 →'),
-    ),
-    h('div', { class: 'hint' }, '侧栏右键这个集合还能直接导出 Postman JSON / Markdown / HTML 文档；「运行集合」走 Runner（并发 / 迭代 / 数据驱动 / 报告）。'),
   );
 }
 
@@ -2319,6 +2332,9 @@ function renderCollectionAuthPane(col) {
     if (o.mode === 'authcode') rows.push(cvInput('Redirect URI', o.redirectUri, (v) => { o.redirectUri = v; save(); }));
     rows.push(h('div', { class: 'hint' }, 'OAuth2 取 token 在真正发请求时进行（桌面端自动）；请求的 Auth 页也能单独配 OAuth2。'));
   }
+  if (a.type === 'none') {
+    rows.push(h('div', { class: 'cv-note' }, '当前不附加认证：每个请求自己的 Auth 照旧生效；请求选了「继承集合」时就等于不加认证。'));
+  }
   return h('div', { class: 'cv-pane' },
     cvCard('集合级认证', '请求的 Auth 选「继承集合」时用这里的凭据（Postman 导入的集合级 auth 就落在这）', h('div', { class: 'cv-form' }, rows)),
   );
@@ -2361,7 +2377,10 @@ function renderCollectionRunsPane(col) {
       h('span', { class: 'cv-run-time' }, new Date(r.ts).toLocaleString()),
       h('span', { class: 'cv-run-stat' }, `请求 ${r.total ?? 0} · 失败 ${r.failed ?? 0} · 断言失败 ${r.failedTests ?? 0}`),
     )))
-    : h('div', { class: 'hint' }, '还没运行过这个集合。点「▶ 运行这个集合」跑一次，最近 5 次会记在这儿。');
+    : h('div', { class: 'cv-empty' },
+        h('div', { class: 'cv-empty-title' }, '还没有运行记录'),
+        h('div', { class: 'hint' }, '点上面的「▶ 运行这个集合」跑一次，Runner 会把最近 5 次记在这里'),
+      );
   return h('div', { class: 'cv-pane' },
     cvCard('运行记录', `最近 ${rows.length} 次（Runner 每次跑完自动记一条）`,
       h('div', { class: 'cv-run-actions' },
