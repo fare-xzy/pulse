@@ -2217,7 +2217,9 @@ function renderCollectionOverview(col) {
       h('span', {}, authText),
     ),
     descIn,
-    h('button', { class: 'cv-link', onclick: () => previewCollectionDoc(col) }, '查看完整文档 →'),
+    h('div', { class: 'cv-actions' },
+      h('button', { class: 'cv-link', onclick: () => previewCollectionDoc(col) }, '查看完整文档 →'),
+    ),
     h('div', { class: 'hint' }, '侧栏右键这个集合还能直接导出 Postman JSON / Markdown / HTML 文档；「运行集合」走 Runner（并发 / 迭代 / 数据驱动 / 报告）。'),
   );
 }
@@ -2236,11 +2238,28 @@ function previewCollectionDoc(col) {
   openModal(col.name + ' · 文档', content, { width: 760 });
 }
 
+function cvCard(title, sub, ...children) {
+  return h('div', { class: 'cv-card' },
+    h('div', { class: 'cv-card-head' },
+      h('span', { class: 'cv-card-title' }, title),
+      sub ? h('span', { class: 'cv-card-sub' }, sub) : null,
+    ),
+    ...children,
+  );
+}
+
+function cvRow(label, control) {
+  return h('div', { class: 'cv-row' },
+    h('span', { class: 'cv-row-label' }, label),
+    h('div', { class: 'cv-row-ctl' }, control),
+  );
+}
+
 function cvInput(label, value, onInput, placeholder) {
   const inp = h('input', { class: 'text-input', spellcheck: 'false', placeholder: placeholder || '' });
   inp.value = value || '';
   inp.addEventListener('input', () => onInput(inp.value));
-  return h('div', { class: 'cv-field' }, h('label', { class: 'form-label' }, label), inp);
+  return cvRow(label, inp);
 }
 
 function renderCollectionAuthPane(col) {
@@ -2267,15 +2286,12 @@ function renderCollectionAuthPane(col) {
     renderTabs();
     renderWorkspace();
   });
-  const wrap = h('div', { class: 'cv-pane form-col' },
-    h('div', { class: 'hint' }, '集合级认证：请求的 Auth 选「继承集合」时用这里的配置（Postman 导入的集合级 auth 就落在这）。'),
-    h('div', { class: 'cv-field' }, h('label', { class: 'form-label' }, '认证类型'), sel),
-  );
+  const rows = [cvRow('认证类型', sel)];
   if (a.type === 'bearer') {
-    wrap.append(cvInput('Token', a.token, (v) => { a.token = v; save(); }, '{{token}} 也行'));
+    rows.push(cvInput('Token', a.token, (v) => { a.token = v; save(); }, '{{token}} 也行'));
   } else if (a.type === 'basic' || a.type === 'digest') {
-    wrap.append(cvInput('用户名', a.username, (v) => { a.username = v; save(); }));
-    wrap.append(cvInput('密码', a.password, (v) => { a.password = v; save(); }));
+    rows.push(cvInput('用户名', a.username, (v) => { a.username = v; save(); }));
+    rows.push(cvInput('密码', a.password, (v) => { a.password = v; save(); }));
   } else if (a.type === 'apikey') {
     if (!a.apiKey) a.apiKey = { key: '', value: '', placement: 'header' };
     const ap = a.apiKey;
@@ -2284,9 +2300,9 @@ function renderCollectionAuthPane(col) {
       h('option', { value: 'query' }, '加到 URL 查询参数'));
     plSel.value = ap.placement === 'query' ? 'query' : 'header';
     plSel.addEventListener('change', () => { ap.placement = plSel.value; save(); });
-    wrap.append(cvInput('Key（头名 / 参数名）', ap.key, (v) => { ap.key = v; save(); }));
-    wrap.append(cvInput('Value', ap.value, (v) => { ap.value = v; save(); }));
-    wrap.append(h('div', { class: 'cv-field' }, h('label', { class: 'form-label' }, '位置'), plSel));
+    rows.push(cvInput('Key（名称）', ap.key, (v) => { ap.key = v; save(); }));
+    rows.push(cvInput('Value', ap.value, (v) => { ap.value = v; save(); }));
+    rows.push(cvRow('位置', plSel));
   } else if (a.type === 'oauth2') {
     const o = a.oauth2 || (a.oauth2 = { mode: 'client_credentials', tokenUrl: '', authUrl: '', clientId: '', clientSecret: '', scope: '', redirectUri: 'http://127.0.0.1:18365/callback', accessToken: '', expiresAt: 0 });
     const modeSel = h('select', { class: 'text-input' },
@@ -2294,16 +2310,18 @@ function renderCollectionAuthPane(col) {
       h('option', { value: 'authcode' }, '授权码（authorization_code，浏览器授权）'));
     modeSel.value = o.mode === 'authcode' ? 'authcode' : 'client_credentials';
     modeSel.addEventListener('change', () => { o.mode = modeSel.value; save(); renderWorkspace(); });
-    wrap.append(h('div', { class: 'cv-field' }, h('label', { class: 'form-label' }, '授权方式'), modeSel));
-    if (o.mode === 'authcode') wrap.append(cvInput('Auth URL（授权页）', o.authUrl, (v) => { o.authUrl = v; save(); }));
-    wrap.append(cvInput('Token URL', o.tokenUrl, (v) => { o.tokenUrl = v; save(); }, 'https://example.com/oauth/token'));
-    wrap.append(cvInput('Client ID', o.clientId, (v) => { o.clientId = v; save(); }));
-    wrap.append(cvInput('Client Secret', o.clientSecret, (v) => { o.clientSecret = v; save(); }));
-    wrap.append(cvInput('Scope', o.scope, (v) => { o.scope = v; save(); }));
-    if (o.mode === 'authcode') wrap.append(cvInput('Redirect URI', o.redirectUri, (v) => { o.redirectUri = v; save(); }));
-    wrap.append(h('div', { class: 'hint' }, 'OAuth2 取 token 在真正发请求时进行（桌面端自动）；在请求的 Auth 页也能单独配 OAuth2。'));
+    rows.push(cvRow('授权方式', modeSel));
+    if (o.mode === 'authcode') rows.push(cvInput('Auth URL', o.authUrl, (v) => { o.authUrl = v; save(); }, '授权页地址'));
+    rows.push(cvInput('Token URL', o.tokenUrl, (v) => { o.tokenUrl = v; save(); }, 'https://example.com/oauth/token'));
+    rows.push(cvInput('Client ID', o.clientId, (v) => { o.clientId = v; save(); }));
+    rows.push(cvInput('Client Secret', o.clientSecret, (v) => { o.clientSecret = v; save(); }));
+    rows.push(cvInput('Scope', o.scope, (v) => { o.scope = v; save(); }));
+    if (o.mode === 'authcode') rows.push(cvInput('Redirect URI', o.redirectUri, (v) => { o.redirectUri = v; save(); }));
+    rows.push(h('div', { class: 'hint' }, 'OAuth2 取 token 在真正发请求时进行（桌面端自动）；请求的 Auth 页也能单独配 OAuth2。'));
   }
-  return wrap;
+  return h('div', { class: 'cv-pane' },
+    cvCard('集合级认证', '请求的 Auth 选「继承集合」时用这里的凭据（Postman 导入的集合级 auth 就落在这）', h('div', { class: 'cv-form' }, rows)),
+  );
 }
 
 function renderCollectionScriptsPane(col) {
@@ -2313,10 +2331,13 @@ function renderCollectionScriptsPane(col) {
   const post = h('textarea', { class: 'body-textarea cv-script', spellcheck: 'false', placeholder: '集合级测试脚本：每个请求响应回来都会跑这段（pm.test(...)）' });
   post.value = col.testScript || '';
   post.addEventListener('input', () => { col.testScript = post.value; scheduleSave(); });
-  return h('div', { class: 'cv-pane form-col' },
-    h('div', { class: 'hint' }, '执行顺序：环境前置 → 集合前置 → 文件夹前置 → 请求前置 → 发请求 → 请求测试 → 文件夹测试 → 集合测试。'),
-    h('label', { class: 'form-label' }, '集合前置脚本 (Pre-request)'), pre,
-    h('label', { class: 'form-label' }, '集合测试脚本 (Tests)'), post,
+  return h('div', { class: 'cv-pane' },
+    cvCard('集合级脚本', '执行顺序：环境前置 → 集合前置 → 文件夹前置 → 请求前置 → 发请求 → 请求测试 → 文件夹测试 → 集合测试',
+      h('div', { class: 'cv-form' },
+        h('div', { class: 'cv-script-block' }, h('label', { class: 'form-label' }, '前置脚本 (Pre-request)'), pre),
+        h('div', { class: 'cv-script-block' }, h('label', { class: 'form-label' }, '测试脚本 (Tests)'), post),
+      ),
+    ),
   );
 }
 
@@ -2327,9 +2348,8 @@ function renderCollectionVarsPane(col) {
     placeholderValue: '值',
     onChange: () => { scheduleSave(); renderTabs(); },
   });
-  return h('div', { class: 'cv-pane form-col' },
-    h('div', { class: 'hint' }, '集合变量：请求里用 {{变量名}} 引用；优先级 本地 > 环境 > 集合 > 全局。取消勾选就是停用。'),
-    table,
+  return h('div', { class: 'cv-pane' },
+    cvCard('集合变量', '请求里用 {{变量名}} 引用；优先级 本地 > 环境 > 集合 > 全局；取消勾选 = 停用', table),
   );
 }
 
@@ -2338,14 +2358,18 @@ function renderCollectionRunsPane(col) {
   const list = rows.length
     ? h('div', { class: 'cv-runs' }, rows.map((r, idx) => h('div', { class: 'cv-run' + ((r.failed || r.failedTests) ? ' has-fail' : '') },
       h('span', { class: 'cv-run-idx' }, '#' + (rows.length - idx)),
-      h('span', {}, new Date(r.ts).toLocaleString()),
-      h('span', {}, `${r.total ?? 0} 个请求 · 失败 ${r.failed ?? 0} · 失败断言 ${r.failedTests ?? 0}`),
+      h('span', { class: 'cv-run-time' }, new Date(r.ts).toLocaleString()),
+      h('span', { class: 'cv-run-stat' }, `请求 ${r.total ?? 0} · 失败 ${r.failed ?? 0} · 断言失败 ${r.failedTests ?? 0}`),
     )))
     : h('div', { class: 'hint' }, '还没运行过这个集合。点「▶ 运行这个集合」跑一次，最近 5 次会记在这儿。');
-  return h('div', { class: 'cv-pane form-col' },
-    h('div', { class: 'cv-meta' }, h('span', {}, `共 ${countRequests(col.items)} 个请求`), h('span', {}, `最近 ${rows.length} 次运行`)),
-    h('button', { class: 'btn btn-primary', onclick: () => openRunnerModal(col.id) }, '▶ 运行这个集合'),
-    list,
+  return h('div', { class: 'cv-pane' },
+    cvCard('运行记录', `最近 ${rows.length} 次（Runner 每次跑完自动记一条）`,
+      h('div', { class: 'cv-run-actions' },
+        h('button', { class: 'btn btn-primary', onclick: () => openRunnerModal(col.id) }, '▶ 运行这个集合'),
+        h('span', { class: 'hint' }, `这个集合共 ${countRequests(col.items)} 个请求`),
+      ),
+      list,
+    ),
   );
 }
 

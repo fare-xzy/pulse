@@ -620,7 +620,7 @@ pm.test('返回 hello', () => pm.expect(pm.response.json().hello).to.equal('worl
   authSel.value = 'bearer';
   authSel.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 30));
-  const tokIn = d.querySelector('.cv-pane .cv-field input.text-input');
+  const tokIn = d.querySelector('.cv-pane .cv-row-ctl input.text-input');
   check('选 Bearer 出现 Token 输入框', !!tokIn);
   tokIn.value = 'NEWTOKEN';
   tokIn.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
