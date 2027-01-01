@@ -45,6 +45,7 @@ window.__TAURI__ = {
     },
   },
   clipboardManager: { writeText: async () => {} },
+  dialog: { open: async () => window.__nextFile || '/tmp/upload.txt', save: async () => null },
 };
 
 const errors = [];
@@ -189,6 +190,26 @@ console.error = (...a) => { errors.push(a.join(' ')); origErr(...a); };
   await new Promise((r) => setTimeout(r, 20));
   check('form-data 输入自动成行', [...d.querySelectorAll('.bd-row:not(.bd-ph) [data-field="key"]')].some((i) => i.value === 'avatar'));
   check('form-data 行有类型下拉(Text/File)', (() => { const sel = d.querySelector('.bd-row:not(.bd-ph) .bd-type'); return sel && [...sel.options].map((o) => o.textContent).join(',') === 'Text,File'; })());
+
+  // 文件参数：空行类型选 File → 自动建文件行；填 key；点选择文件 → 拿到路径
+  const phType = d.querySelector('.bd-ph .bd-type');
+  check('form-data 空行也有类型下拉', !!phType && [...phType.options].map((o) => o.textContent).join(',') === 'Text,File');
+  phType.value = 'file';
+  phType.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 20));
+  const afterFile = [...d.querySelectorAll('.bd-row:not(.bd-ph)')];
+  const fileRow = afterFile[afterFile.length - 1];
+  check('选 File 自动建文件参数行', !!fileRow && fileRow.querySelector('.bd-type').value === 'file' && (fileRow.querySelector('.bd-file-btn') || {}).textContent === '选择文件…');
+  const fk = fileRow.querySelector('[data-field="key"]');
+  fk.value = 'file';
+  fk.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  fileRow.querySelector('.bd-file-btn').click();
+  await new Promise((r) => setTimeout(r, 40));
+  check('文件参数选到文件显示文件名', [...d.querySelectorAll('.bd-file-btn')].some((b) => b.textContent === 'upload.txt' && b.title === '/tmp/upload.txt'));
+  check('文件行有清除按钮', !!d.querySelector('.bd-file-clear'));
+  d.querySelector('.bd-file-clear').click();
+  await new Promise((r) => setTimeout(r, 20));
+  check('清除文件后回到「选择文件…」', [...d.querySelectorAll('.bd-file-btn')].some((b) => b.textContent === '选择文件…'));
 
   // x-www-form-urlencoded：3 列表头
   pickMode('x-www-form-urlencoded');

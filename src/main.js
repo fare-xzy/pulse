@@ -1320,13 +1320,19 @@ function renderBodyFormPane(tab, kind) {
         typeCell.value = row.type === 'file' ? 'file' : 'text';
         typeCell.addEventListener('change', () => { row.type = typeCell.value; redraw(); });
         if (row.type === 'file') {
-          const fileIn = h('input', { class: 'bd-in bd-file', 'data-field': 'value', placeholder: '点击选择文件…', readonly: true });
-          fileIn.value = row.filePath || '';
-          fileIn.addEventListener('click', async () => {
+          const pick = async () => {
             const p = await api.openAnyFile();
-            if (p) { row.filePath = p; fileIn.value = p; }
-          });
-          valEl = fileIn;
+            if (p) { row.filePath = p; redraw(); }
+          };
+          const fileBtn = h('button', {
+            class: 'bd-file-btn' + (row.filePath ? ' has-file' : ''),
+            title: row.filePath || '点击选择要上传的文件',
+            onclick: pick,
+          }, row.filePath ? String(row.filePath).split(/[\\/]/).pop() : '选择文件…');
+          valEl = h('div', { class: 'bd-file-cell' },
+            fileBtn,
+            row.filePath ? h('button', { class: 'bd-file-clear', title: '清除已选文件', onclick: () => { row.filePath = ''; redraw(); } }, '✕') : null,
+          );
         } else {
           valEl = h('input', { class: 'bd-in', 'data-field': 'value', placeholder: 'Value', spellcheck: 'false' });
           valEl.value = row.value || '';
@@ -1372,8 +1378,23 @@ function renderBodyFormPane(tab, kind) {
       });
       return inp;
     };
+    // 空行的类型下拉：选 File 直接新建一行文件参数
+    let phType = null;
+    if (isMp) {
+      phType = h('select', { class: 'bd-type', title: '字段类型' },
+        h('option', { value: 'text' }, 'Text'), h('option', { value: 'file' }, 'File'));
+      phType.value = 'text';
+      phType.addEventListener('change', () => {
+        if (phType.value !== 'file') return;
+        list.push({ key: '', value: '', type: 'file', filePath: '', description: '', enabled: true });
+        redraw();
+        const rows = wrap.querySelectorAll('.bd-row:not(.bd-ph)');
+        const last = rows[rows.length - 1];
+        if (last) { const k = last.querySelector('[data-field="key"]'); if (k) k.focus(); }
+      });
+    }
     const phCells = isMp
-      ? [phField('key'), h('span', { class: 'bd-type-empty' }), phField('value'), phField('description')]
+      ? [phField('key'), phType, phField('value'), phField('description')]
       : [phField('key'), phField('value'), phField('description')];
     wrap.append(h('div', { class: 'bd-row bd-ph' + (isMp ? ' bd-mp' : '') }, ...phCells, h('span', {})));
   };

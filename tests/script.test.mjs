@@ -134,6 +134,16 @@ ok('raw text 带 text/plain', rawTxt.headers.some(([k, v]) => /content-type/i.te
 const rawJson = await bReq({ method: 'POST', url: 'https://x.test/j', headers: [], bodyMode: 'json', rawLang: 'json', bodyText: '{"a":1}' }, {});
 ok('raw json 仍带 application/json', rawJson.headers.some(([k, v]) => /content-type/i.test(k) && v === 'application/json'));
 
+// ---- 6.8 form-data 文件参数 → multipart（停用的行不发）----
+const mp = await bReq({ method: 'POST', url: 'https://x.test/upload', headers: [], bodyMode: 'multipart', bodyMultipart: [
+  { key: 'name', value: '阿恒', type: 'text', enabled: true },
+  { key: 'file', type: 'file', filePath: '/tmp/upload.txt', description: '头像', enabled: true },
+  { key: 'skip', type: 'file', filePath: '/tmp/x.bin', enabled: false },
+] }, {});
+ok('multipart 带文本 + 文件参数（停用行不发送）', Array.isArray(mp.multipart) && mp.multipart.length === 2
+  && mp.multipart[0].key === 'name' && mp.multipart[0].type === 'text' && mp.multipart[0].value === '阿恒'
+  && mp.multipart[1].key === 'file' && mp.multipart[1].type === 'file' && mp.multipart[1].filePath === '/tmp/upload.txt');
+
 // ---- 7. GraphQL 组装 + Postman graphql 往返 ----
 const { buildRequest } = await import('../src/run.js');
 const gq = await buildRequest({ method: 'POST', url: 'https://x.test/graphql', headers: [], bodyMode: 'graphql', graphqlQuery: 'query { me { id } }', graphqlVariables: '{"a":1}' }, {});

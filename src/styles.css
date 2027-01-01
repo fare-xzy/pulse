@@ -670,3 +670,11 @@ mark { background: #ffe58f; color: #111; border-radius: 2px; padding: 0 1px; }
 
 .file-pick-btn { height: 32px; padding: 0 12px; min-width: 220px; text-align: left; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-2); color: var(--muted); font-size: 12.5px; cursor: pointer; }
 .file-pick-btn:hover { border-color: var(--dim); color: var(--text-2); background: var(--panel); }
+
+/* form-data 文件参数单元格 */
+.bd-file-cell { display: flex; align-items: center; gap: 4px; padding: 0 6px 0 10px; height: 32px; border-right: 1px solid var(--line-soft); min-width: 0; }
+.bd-file-btn { flex: 1; min-width: 0; text-align: left; font-family: var(--mono); font-size: 12px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bd-file-btn.has-file { color: var(--accent); }
+.bd-file-btn:hover { text-decoration: underline; }
+.bd-file-clear { flex: 0 0 auto; color: var(--dim); width: 18px; height: 18px; border-radius: 4px; font-size: 11px; }
+.bd-file-clear:hover { background: var(--elev); color: var(--text); }
