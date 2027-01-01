@@ -862,3 +862,13 @@ select:not(.method-select):not(.bd-presets) option { color: var(--text); backgro
 .raw-editor.has-hl .raw-textarea { color: transparent; caret-color: var(--text); }
 .raw-big-hint { font-size: 11.5px; color: var(--muted); margin-right: auto; }
 .chip.disabled, .chip:disabled { opacity: 0.55; cursor: default; }
+
+/* 请求标签栏更明显：灰带底 + 文件夹式页签 + 选中页签与内容区连成一体 */
+.tabs-bar { height: 46px; flex: 0 0 46px; align-items: flex-end; padding: 0 12px; gap: 6px; background: var(--panel-2); border-bottom: 1px solid var(--line); }
+.tab { height: 36px; padding: 0 8px 0 11px; gap: 8px; border-radius: 10px 10px 0 0; border: 1px solid transparent; border-bottom: none; margin-bottom: -1px; font-size: 13px; color: var(--muted); background: transparent; }
+.tab:hover { background: rgba(148, 163, 184, 0.16); color: var(--text); border-color: transparent; }
+html[data-theme="dark"] .tab:hover { background: rgba(148, 163, 184, 0.12); }
+.tab.active { background: var(--panel); color: var(--text); font-weight: 600; border-color: var(--line); border-bottom: 1px solid var(--panel); box-shadow: inset 0 2px 0 var(--accent); }
+.tab-name { max-width: 168px; }
+.tab-dirty { font-size: 10px; line-height: 1; }
+.tab-add { width: 30px; height: 30px; margin-bottom: 3px; font-size: 17px; border-radius: 8px; }
