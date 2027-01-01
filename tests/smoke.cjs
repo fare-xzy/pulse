@@ -725,10 +725,20 @@ pm.test('返回 hello', () => pm.expect(pm.response.json().hello).to.equal('worl
   mClick(d.querySelectorAll('.tab')[1], 'contextmenu');
   await new Promise((r) => setTimeout(r, 20));
   check('标签右键菜单：关闭标签页 / 批量关闭(带 ›)', [...d.querySelectorAll('.ctx-menu .ctx-item')].map((b) => b.textContent.replace(/\s+/g, '')).join('|') === '关闭标签页|批量关闭›');
-  [...d.querySelectorAll('.ctx-menu .ctx-item')].find((b) => b.textContent.includes('批量关闭')).click();
+  check('菜单项带图标（关闭 / 批量各 1 个 svg）', d.querySelectorAll('.ctx-menu > .ctx-item .ctx-ico svg').length === 2);
+  const batchItem = [...d.querySelectorAll('.ctx-menu .ctx-item')].find((b) => b.textContent.includes('批量关闭'));
+  batchItem.dispatchEvent(new dom.window.MouseEvent('mouseenter'));
   await new Promise((r) => setTimeout(r, 20));
-  check('批量关闭子菜单 4 项（全可用）', [...d.querySelectorAll('.ctx-sub .ctx-item')].map((b) => b.textContent).join('|') === '关闭其他标签页|关闭左侧标签页|关闭右侧标签页|关闭全部标签页'
+  check('鼠标悬停「批量关闭」自动展开子菜单（4 项，各带图标）', d.querySelectorAll('.ctx-sub .ctx-item').length === 4
+    && d.querySelectorAll('.ctx-sub .ctx-item .ctx-ico svg').length === 4
+    && [...d.querySelectorAll('.ctx-sub .ctx-item')].map((b) => b.textContent.replace(/\s+/g, '').replace('关闭其他标签页','关闭其他标签页')).join('|') === '关闭其他标签页|关闭左侧标签页|关闭右侧标签页|关闭全部标签页'
     && ![...d.querySelectorAll('.ctx-sub .ctx-item')].some((b) => b.classList.contains('disabled')));
+  // 鼠标移到别的普通项上 → 子菜单收起
+  d.querySelectorAll('.ctx-menu .ctx-item')[0].dispatchEvent(new dom.window.MouseEvent('mouseenter'));
+  await new Promise((r) => setTimeout(r, 20));
+  check('移到普通项上子菜单收起', !d.querySelector('.ctx-sub'));
+  batchItem.dispatchEvent(new dom.window.MouseEvent('mouseenter'));
+  await new Promise((r) => setTimeout(r, 20));
   [...d.querySelectorAll('.ctx-sub .ctx-item')].find((b) => b.textContent === '关闭右侧标签页').click();
   await new Promise((r) => setTimeout(r, 30));
   check('关闭右侧标签页 → 剩 2 个且菜单关掉', d.querySelectorAll('.tab').length === 2 && !d.querySelector('.ctx-menu'));

@@ -42,6 +42,7 @@ const state = {
   theme: 'auto',
   ctxMenu: null,
   ctxSubMenu: null,
+  ctxSubOwner: null,
 };
 
 // ---------------------------------------------------------------- 图标 & 主题
@@ -797,15 +798,20 @@ function openMockModal() {
 
 // ---------------------------------------------------------------- 右键菜单 & 导出
 
-function closeContextMenu() {
+function closeCtxSub() {
   if (state.ctxSubMenu && state.ctxSubMenu.parentNode) state.ctxSubMenu.remove();
   state.ctxSubMenu = null;
+  state.ctxSubOwner = null;
+}
+
+function closeContextMenu() {
+  closeCtxSub();
   if (state.ctxMenu && state.ctxMenu.parentNode) state.ctxMenu.remove();
   state.ctxMenu = null;
 }
 
 function openSubMenu(anchorEl, items) {
-  if (state.ctxSubMenu && state.ctxSubMenu.parentNode) state.ctxSubMenu.remove();
+  closeCtxSub();
   const sub = buildCtxMenu(items, true);
   document.body.append(sub);
   const r = anchorEl.getBoundingClientRect();
@@ -818,27 +824,50 @@ function openSubMenu(anchorEl, items) {
   sub.style.left = x + 'px';
   sub.style.top = y + 'px';
   state.ctxSubMenu = sub;
+  state.ctxSubOwner = anchorEl;
 }
+
+/** 右键菜单项的图标（14px 描边 SVG） */
+const CTX_ICONS = {
+  close: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  batch: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 6h9M4 12h6M4 18h9"/><path d="M15 9l6 6M21 9l-6 6"/></svg>',
+  closeOthers: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9.5 9.5l5 5M14.5 9.5l-5 5"/></svg>',
+  closeLeft: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 5v14"/><path d="M15 12H5"/><path d="M9 8l-4 4 4 4"/></svg>',
+  closeRight: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5v14"/><path d="M9 12h10"/><path d="M15 8l4 4-4 4"/></svg>',
+  closeAll: '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 5l5 5M10 5l-5 5"/><path d="M14 14l5 5M19 14l-5 5"/></svg>',
+};
 
 function buildCtxMenu(items, isSub) {
   const menu = h('div', { class: 'ctx-menu' + (isSub ? ' ctx-sub' : ''), onclick: (e) => e.stopPropagation() });
   for (const it of items) {
     if (!it) continue;
     if (it.sep) { menu.append(h('div', { class: 'ctx-sep' })); continue; }
+    let icoSvg = null;
+    if (it.icon) {
+      const tpl = document.createElement('template');
+      tpl.innerHTML = String(it.icon).trim();
+      icoSvg = tpl.content ? tpl.content.firstElementChild : null;
+    }
+    const ico = it.icon ? h('span', { class: 'ctx-ico' }, icoSvg) : null;
     if (it.submenu) {
-      const btn = h('button', { class: 'ctx-item has-sub' }, it.label, h('span', { class: 'ctx-sub-arrow' }, '›'));
+      const btn = h('button', { class: 'ctx-item has-sub' }, ico, h('span', { class: 'ctx-label' }, it.label), h('span', { class: 'ctx-sub-arrow' }, '›'));
       btn.addEventListener('click', (e) => { e.stopPropagation(); openSubMenu(btn, it.submenu); });
+      btn.addEventListener('mouseenter', () => { if (state.ctxSubOwner !== btn) openSubMenu(btn, it.submenu); });
       menu.append(btn);
       continue;
     }
     if (it.disabled) {
-      menu.append(h('button', { class: 'ctx-item disabled' }, it.label));
+      const dbtn = h('button', { class: 'ctx-item disabled' }, ico, h('span', { class: 'ctx-label' }, it.label));
+      dbtn.addEventListener('mouseenter', () => { if (state.ctxSubMenu) closeCtxSub(); });
+      menu.append(dbtn);
       continue;
     }
-    menu.append(h('button', {
+    const btn2 = h('button', {
       class: 'ctx-item' + (it.danger ? ' danger' : ''),
       onclick: () => { closeContextMenu(); if (it.onclick) it.onclick(); },
-    }, it.label));
+    }, ico, h('span', { class: 'ctx-label' }, it.label));
+    btn2.addEventListener('mouseenter', () => { if (state.ctxSubMenu) closeCtxSub(); });
+    menu.append(btn2);
   }
   return menu;
 }
@@ -1187,14 +1216,15 @@ function openTabMenu(ev, tab) {
   const left = state.tabs.slice(0, idx);
   const right = state.tabs.slice(idx + 1);
   openContextMenu(ev, [
-    { label: '关闭标签页', onclick: () => closeTab(tab.id) },
+    { label: '关闭标签页', icon: CTX_ICONS.close, onclick: () => closeTab(tab.id) },
     {
       label: '批量关闭',
+      icon: CTX_ICONS.batch,
       submenu: [
-        { label: '关闭其他标签页', disabled: !others.length, onclick: () => closeTabsWithConfirm(others) },
-        { label: '关闭左侧标签页', disabled: !left.length, onclick: () => closeTabsWithConfirm(left) },
-        { label: '关闭右侧标签页', disabled: !right.length, onclick: () => closeTabsWithConfirm(right) },
-        { label: '关闭全部标签页', onclick: () => closeTabsWithConfirm(state.tabs.slice()) },
+        { label: '关闭其他标签页', icon: CTX_ICONS.closeOthers, disabled: !others.length, onclick: () => closeTabsWithConfirm(others) },
+        { label: '关闭左侧标签页', icon: CTX_ICONS.closeLeft, disabled: !left.length, onclick: () => closeTabsWithConfirm(left) },
+        { label: '关闭右侧标签页', icon: CTX_ICONS.closeRight, disabled: !right.length, onclick: () => closeTabsWithConfirm(right) },
+        { label: '关闭全部标签页', icon: CTX_ICONS.closeAll, onclick: () => closeTabsWithConfirm(state.tabs.slice()) },
       ],
     },
   ]);
