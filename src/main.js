@@ -858,7 +858,8 @@ function buildCtxMenu(items, isSub) {
     }
     if (it.disabled) {
       const dbtn = h('button', { class: 'ctx-item disabled' }, ico, h('span', { class: 'ctx-label' }, it.label));
-      dbtn.addEventListener('mouseenter', () => { if (state.ctxSubMenu) closeCtxSub(); });
+      // 只有主菜单里的项才负责“移开就收起子菜单”；子菜单自己的项不能注册，否则鼠标一进子菜单就被关掉
+      if (!isSub) dbtn.addEventListener('mouseenter', () => { if (state.ctxSubMenu) closeCtxSub(); });
       menu.append(dbtn);
       continue;
     }
@@ -866,7 +867,7 @@ function buildCtxMenu(items, isSub) {
       class: 'ctx-item' + (it.danger ? ' danger' : ''),
       onclick: () => { closeContextMenu(); if (it.onclick) it.onclick(); },
     }, ico, h('span', { class: 'ctx-label' }, it.label));
-    btn2.addEventListener('mouseenter', () => { if (state.ctxSubMenu) closeCtxSub(); });
+    if (!isSub) btn2.addEventListener('mouseenter', () => { if (state.ctxSubMenu) closeCtxSub(); });
     menu.append(btn2);
   }
   return menu;

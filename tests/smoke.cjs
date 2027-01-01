@@ -739,6 +739,14 @@ pm.test('返回 hello', () => pm.expect(pm.response.json().hello).to.equal('worl
   check('移到普通项上子菜单收起', !d.querySelector('.ctx-sub'));
   batchItem.dispatchEvent(new dom.window.MouseEvent('mouseenter'));
   await new Promise((r) => setTimeout(r, 20));
+  // 鼠标挪进子菜单里 → 子菜单不能被自己关掉
+  const subFirst = d.querySelector('.ctx-sub .ctx-item');
+  subFirst.dispatchEvent(new dom.window.MouseEvent('mouseenter'));
+  subFirst.dispatchEvent(new dom.window.MouseEvent('mousemove'));
+  await new Promise((r) => setTimeout(r, 20));
+  check('鼠标移进子菜单后仍保持打开', !!d.querySelector('.ctx-sub') && d.querySelectorAll('.ctx-sub .ctx-item').length === 4);
+  batchItem.dispatchEvent(new dom.window.MouseEvent('mouseenter'));
+  await new Promise((r) => setTimeout(r, 20));
   [...d.querySelectorAll('.ctx-sub .ctx-item')].find((b) => b.textContent === '关闭右侧标签页').click();
   await new Promise((r) => setTimeout(r, 30));
   check('关闭右侧标签页 → 剩 2 个且菜单关掉', d.querySelectorAll('.tab').length === 2 && !d.querySelector('.ctx-menu'));
