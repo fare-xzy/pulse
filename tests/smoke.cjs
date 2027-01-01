@@ -69,6 +69,8 @@ console.error = (...a) => { errors.push(a.join(' ')); origErr(...a); };
 
   // 切到 Params
   check('初始 req-pane 是 params kv 表', !!d.querySelector('#req-pane .kv'));
+  check('Params 有标题 + 三列表 + 空行', (d.querySelector('#req-pane .bd-title') || {}).textContent === 'Query Params'
+    && d.querySelectorAll('#req-pane .bd-head .bd-h').length === 3 && !!d.querySelector('#req-pane .bd-ph'));
 
   // 模拟填 URL 并发送
   const urlInput = d.querySelector('.url-input');
@@ -76,13 +78,23 @@ console.error = (...a) => { errors.push(a.join(' ')); origErr(...a); };
   urlInput.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
   const params = d.querySelectorAll('#req-pane .kv-row .kv-key');
   check('URL query 同步成 2 个 params 行', params.length === 2);
+  // Params 空行输入 → 自动成行 + 回写 URL
+  const pPh = d.querySelector('#req-pane .bd-ph [data-field="key"]');
+  pPh.value = 'size';
+  pPh.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 20));
+  const pLastVal = [...d.querySelectorAll('#req-pane .kv-row .kv-val')].pop();
+  pLastVal.value = '5';
+  pLastVal.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 20));
+  check('Params 自动成行并回写 URL', d.querySelectorAll('#req-pane .kv-row').length === 3 && d.querySelector('.url-input').value.includes('size=5'));
 
   // 点发送
   d.querySelector('.send-btn').click();
   await new Promise((r) => setTimeout(r, 120));
   const sendCall = calls.find(([c]) => c === 'send_request');
   check('send_request 被调用', !!sendCall);
-  check('发出去的 url 正确', sendCall && sendCall[1].req.url === 'https://example.com/users?page=1&q=abc');
+  check('发出去的 url 正确', sendCall && sendCall[1].req.url === 'https://example.com/users?page=1&q=abc&size=5');
   const badge = d.querySelector('.resp-head .badge');
   check('响应 200 badge', badge && badge.textContent.includes('200'));
   const code = d.querySelector('.resp-content .code');
@@ -252,8 +264,8 @@ console.error = (...a) => { errors.push(a.join(' ')); origErr(...a); };
   // Headers 批量编辑
   [...d.querySelectorAll('.sub-tabs .sub-tab')].find((b) => b.textContent.startsWith('Headers')).click();
   await new Promise((r) => setTimeout(r, 20));
-  const bulkBtn = [...d.querySelectorAll('#req-pane .btn')].find((b) => b.textContent.includes('批量编辑'));
-  check('Headers 有批量编辑按钮', !!bulkBtn);
+  const bulkBtn = [...d.querySelectorAll('#req-pane .btn')].find((b) => b.textContent === 'Bulk Edit');
+  check('Headers 有 Bulk Edit 按钮', !!bulkBtn);
   bulkBtn.click();
   await new Promise((r) => setTimeout(r, 20));
   const bulkTa = d.querySelector('#req-pane textarea');
@@ -261,9 +273,28 @@ console.error = (...a) => { errors.push(a.join(' ')); origErr(...a); };
   bulkTa.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 20));
   check('批量编辑后 Headers 计数 2', [...d.querySelectorAll('.sub-tabs .sub-tab')].some((b) => b.textContent.includes('Headers (2)')));
-  [...d.querySelectorAll('#req-pane .btn')].find((b) => b.textContent.includes('切回表格')).click();
+  [...d.querySelectorAll('#req-pane .btn')].find((b) => b.textContent === '表格编辑').click();
   await new Promise((r) => setTimeout(r, 20));
   check('切回表格显示 2 行', d.querySelectorAll('#req-pane .kv-row').length === 2);
+
+  // Headers 新表：标题 / 三列 / Presets / ⋯ 菜单 / 空行自动成行
+  check('Headers 标题 + 三列表头', (d.querySelector('#req-pane .bd-title') || {}).textContent === 'Headers' && d.querySelectorAll('#req-pane .bd-head .bd-h').length === 3);
+  check('Headers 有 Presets 下拉(7 项)', d.querySelectorAll('#req-pane .bd-presets option').length === 8);
+  const presets = d.querySelector('#req-pane .bd-presets');
+  presets.value = '0';
+  presets.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 20));
+  check('Presets 选 Content-Type 加行', [...d.querySelectorAll('#req-pane .kv-row .kv-key')].some((i) => i.value === 'Content-Type' && i.closest('.kv-row').querySelector('.kv-val').value === 'application/json'));
+  const hdrPh = d.querySelector('#req-pane .bd-ph [data-field="key"]');
+  hdrPh.value = 'X-Trace';
+  hdrPh.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 20));
+  check('Headers 空行输入自动成行', [...d.querySelectorAll('#req-pane .kv-row .kv-key')].some((i) => i.value === 'X-Trace'));
+  d.querySelector('#req-pane .bd-more').click();
+  await new Promise((r) => setTimeout(r, 20));
+  check('⋯ 菜单弹出（清空全部 / 删除空行）', [...d.querySelectorAll('#req-pane .bd-menu-item')].map((b) => b.textContent).join(',') === '清空全部,删除空行');
+  d.querySelector('#req-pane .bd-more').click();
+  await new Promise((r) => setTimeout(r, 20));
   [...d.querySelectorAll('.sub-tabs .sub-tab')].find((b) => b.textContent.startsWith('Body')).click();
   [...d.querySelectorAll('.sub-tabs .sub-tab')].find((b) => b.textContent.startsWith('Auth')).click();
   check('Auth 下拉 7 个选项(含继承集合/Digest)', d.querySelectorAll('select.auth-type option').length === 7);

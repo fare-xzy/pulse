@@ -678,3 +678,18 @@ mark { background: #ffe58f; color: #111; border-radius: 2px; padding: 0 1px; }
 .bd-file-btn:hover { text-decoration: underline; }
 .bd-file-clear { flex: 0 0 auto; color: var(--dim); width: 18px; height: 18px; border-radius: 4px; font-size: 11px; }
 .bd-file-clear:hover { background: var(--elev); color: var(--text); }
+
+/* Params / Headers 表（与 Body 表格同一套样式 + Bulk Edit / Presets / ⋯） */
+.bd-table { overflow: visible; }
+.bd-title { font-size: 12px; color: var(--muted); font-weight: 600; margin: 2px 0 6px; }
+.bd-head { position: relative; }
+.bd-tools { position: absolute; right: 2px; top: 50%; transform: translateY(-50%); display: flex; align-items: center; gap: 2px; white-space: nowrap; }
+.bd-tools .btn { height: 26px; font-size: 12px; }
+.bd-presets { height: 26px; padding: 0 6px; border-radius: 7px; border: none; background: transparent; color: var(--text-2); font-size: 12px; cursor: pointer; }
+.bd-presets:hover { background: var(--panel-2); }
+.bd-more { padding: 0 6px; font-size: 14px; line-height: 1; }
+.bd-menu { position: absolute; right: 2px; top: 32px; z-index: 30; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow-md); padding: 4px; display: flex; flex-direction: column; min-width: 110px; }
+.bd-menu-item { text-align: left; padding: 6px 8px; border-radius: 6px; font-size: 12px; color: var(--text-2); }
+.bd-menu-item:hover { background: var(--panel-2); }
+.bd-table.kv { gap: 0; }
+.bd-presets { width: 76px; appearance: none; -webkit-appearance: none; padding: 0 6px; overflow: hidden; text-overflow: ellipsis; }

@@ -1008,73 +1008,16 @@ function refreshSubtabs(tab) {
 function renderReqPaneContent(tab) {
   const d = tab.draft;
   if (tab.subTab === 'params') {
-    return kvTable(d.params, {
-      placeholderKey: '参数名',
-      placeholderValue: '参数值',
-      onChange: () => {
-        d.url = applyParams(d.url, d.params);
-        const input = els.workspace.querySelector('.url-input');
-        if (input) input.value = d.url;
-        const bar = els.workspace.querySelector('.sub-tabs');
-        if (bar) bar.replaceWith(renderSubTabs(tab));
-      },
-    });
+    return h('div', { class: 'pane-col' },
+      h('div', { class: 'bd-title' }, 'Query Params'),
+      renderKvPane(tab, 'params'),
+    );
   }
   if (tab.subTab === 'headers') {
-    const wrap = h('div', { class: 'pane-col' });
-    wrap.append(h('div', { class: 'hint' }, '常用请求头可点右边快捷添加：'));
-    const quick = h('div', { class: 'quick-headers' },
-      ['Content-Type: application/json', 'Accept: application/json', 'Authorization: Bearer ', 'X-Request-Id: '].map((txt) => {
-        const [k, v] = txt.split(':').map((s) => s.trim());
-        return h('button', { class: 'chip', onclick: () => {
-          const exist = d.headers.find((r) => r.key.toLowerCase() === k.toLowerCase());
-          if (exist) { exist.value = v; exist.enabled = true; }
-          else d.headers.push({ key: k, value: v, enabled: true });
-          refreshSubtabs(tab);
-        } }, k + (v ? ' ✓' : ''));
-      }),
+    return h('div', { class: 'pane-col' },
+      h('div', { class: 'bd-title' }, 'Headers'),
+      renderKvPane(tab, 'headers'),
     );
-    wrap.append(quick);
-
-    const syncTabCounts = () => {
-      const bar = els.workspace.querySelector('.sub-tabs');
-      if (bar) bar.replaceWith(renderSubTabs(tab));
-    };
-
-    if (tab.bulkHeaders) {
-      const ta = h('textarea', { class: 'body-textarea', spellcheck: 'false', placeholder: '每行一个：Key: Value（# 开头是注释）' });
-      ta.value = (d.headers || []).filter((x) => x.enabled !== false && x.key).map((x) => `${x.key}: ${x.value ?? ''}`).join('\n');
-      ta.addEventListener('input', () => {
-        const rows = [];
-        for (const line of ta.value.split(/\r?\n/)) {
-          const t = line.trim();
-          if (!t || t.startsWith('#')) continue;
-          const i = t.indexOf(':');
-          if (i <= 0) { rows.push({ key: t, value: '', enabled: true }); continue; }
-          rows.push({ key: t.slice(0, i).trim(), value: t.slice(i + 1).trim(), enabled: true });
-        }
-        d.headers = rows;
-        syncTabCounts();
-      });
-      wrap.append(
-        h('div', { class: 'field-row' },
-          h('button', { class: 'btn btn-ghost', onclick: () => { tab.bulkHeaders = false; refreshSubtabs(tab); } }, '切回表格'),
-        ),
-        ta,
-      );
-    } else {
-      wrap.append(
-        kvTable(d.headers, {
-          placeholderKey: 'Header 名称',
-          placeholderValue: 'Header 值',
-          onChange: syncTabCounts,
-        }),
-        h('div', { class: 'field-row' },
-          h('button', { class: 'btn btn-ghost', onclick: () => { tab.bulkHeaders = true; refreshSubtabs(tab); } }, '批量编辑（文本）'),
-        ),
-      );
-    }
-    return wrap;
   }
   if (tab.subTab === 'body') return renderBodyPane(tab);
   if (tab.subTab === 'auth') return renderAuthPane(tab);
@@ -1139,6 +1082,180 @@ function sun_reset_phantom(ph) {
   ph.description = '';
   ph.type = 'text';
   ph.filePath = '';
+}
+
+const HEADER_PRESETS = [
+  ['Content-Type', 'application/json'],
+  ['Content-Type', 'application/x-www-form-urlencoded'],
+  ['Content-Type', 'application/xml'],
+  ['Accept', 'application/json'],
+  ['Accept', '*/*'],
+  ['Authorization', 'Bearer '],
+  ['X-Request-Id', ''],
+];
+
+/** Params / Headers 的表格（Key | Value | Description + Bulk Edit + Presets + ⋯，空行输入自动成行） */
+function renderKvPane(tab, mode) {
+  const d = tab.draft;
+  const isParams = mode === 'params';
+  const listKey = isParams ? 'params' : 'headers';
+  if (!Array.isArray(d[listKey])) d[listKey] = [];
+  const list = d[listKey];
+  const phantom = { key: '', value: '', description: '' };
+  let menuOpen = false;
+  const wrap = h('div', { class: 'bd-table bd-kv kv' });
+
+  const syncCounts = () => {
+    const bar = els.workspace.querySelector('.sub-tabs');
+    if (bar) bar.replaceWith(renderSubTabs(tab));
+  };
+  const syncUrl = () => {
+    if (!isParams) { syncCounts(); return; }
+    d.url = applyParams(d.url, d.params);
+    const input = els.workspace.querySelector('.url-input');
+    if (input) input.value = d.url;
+    syncCounts();
+  };
+
+  const redraw = () => {
+    wrap.innerHTML = '';
+    const bulk = isParams ? !!tab.bulkParams : !!tab.bulkHeaders;
+
+    const presets = isParams ? null : (() => {
+      const sel = h('select', { class: 'bd-presets', title: '常用请求头' },
+        h('option', { value: '' }, 'Presets'),
+        HEADER_PRESETS.map(([k, v], idx) => h('option', { value: String(idx) }, v ? `${k}: ${v}` : k)));
+      sel.value = '';
+      sel.addEventListener('click', (e) => e.stopPropagation());
+      sel.addEventListener('change', () => {
+        const p = HEADER_PRESETS[Number(sel.value)];
+        if (!p) return;
+        const [k, v] = p;
+        const exist = list.find((r) => (r.key || '').toLowerCase() === k.toLowerCase());
+        if (exist) { exist.value = v; exist.enabled = true; } else list.push({ key: k, value: v, description: '', enabled: true });
+        sel.value = '';
+        redraw();
+        syncUrl();
+      });
+      return sel;
+    })();
+
+    const tools = h('div', { class: 'bd-tools' },
+      h('button', { class: 'btn btn-ghost bd-bulk', title: '批量编辑（文本）', onclick: (e) => {
+        e.stopPropagation();
+        if (isParams) tab.bulkParams = !bulk; else tab.bulkHeaders = !bulk;
+        redraw();
+      } }, bulk ? '表格编辑' : 'Bulk Edit'),
+      presets,
+      h('button', { class: 'btn btn-ghost bd-more', title: '更多', onclick: (e) => {
+        e.stopPropagation();
+        menuOpen = !menuOpen;
+        redraw();
+      } }, '⋯'),
+    );
+
+    wrap.append(
+      h('div', { class: 'bd-head' },
+        h('span', { class: 'bd-h' }, 'Key'),
+        h('span', { class: 'bd-h' }, 'Value'),
+        h('span', { class: 'bd-h' }, 'Description'),
+        h('span', {}),
+        tools,
+        menuOpen ? h('div', { class: 'bd-menu' },
+          h('button', { class: 'bd-menu-item', onclick: (e) => {
+            e.stopPropagation();
+            list.length = 0;
+            sun_reset_phantom(phantom);
+            menuOpen = false;
+            redraw();
+            syncUrl();
+          } }, '清空全部'),
+          h('button', { class: 'bd-menu-item', onclick: (e) => {
+            e.stopPropagation();
+            for (let idx = list.length - 1; idx >= 0; idx -= 1) {
+              if (!(list[idx].key || '').trim() && !(list[idx].value || '').trim()) list.splice(idx, 1);
+            }
+            menuOpen = false;
+            redraw();
+            syncUrl();
+          } }, '删除空行'),
+        ) : null,
+      ),
+    );
+
+    if (bulk) {
+      const ta = h('textarea', { class: 'body-textarea bd-bulk-ta', spellcheck: 'false', placeholder: '每行一个：Key: Value（# 开头是注释）' });
+      ta.value = list.filter((x) => x.enabled !== false && (x.key || x.value)).map((x) => `${x.key || ''}: ${x.value ?? ''}`).join('\n');
+      ta.addEventListener('input', () => {
+        const rows = [];
+        for (const line of ta.value.split(/\r?\n/)) {
+          const t = line.trim();
+          if (!t || t.startsWith('#')) continue;
+          const i2 = t.indexOf(':');
+          if (i2 <= 0) { rows.push({ key: t, value: '', enabled: true }); continue; }
+          rows.push({ key: t.slice(0, i2).trim(), value: t.slice(i2 + 1).trim(), enabled: true });
+        }
+        list.length = 0;
+        list.push(...rows);
+        if (isParams) {
+          d.url = applyParams(d.url, d.params);
+          const input = els.workspace.querySelector('.url-input');
+          if (input) input.value = d.url;
+        }
+        syncCounts();
+      });
+      wrap.append(ta);
+      return;
+    }
+
+    const mkRow = (row, idx) => {
+      const keyIn = h('input', { class: 'bd-in kv-key', 'data-field': 'key', placeholder: 'Key', spellcheck: 'false' });
+      keyIn.value = row.key || '';
+      keyIn.addEventListener('input', () => { row.key = keyIn.value; syncUrl(); });
+      const valIn = h('input', { class: 'bd-in kv-val', 'data-field': 'value', placeholder: 'Value', spellcheck: 'false' });
+      valIn.value = row.value ?? '';
+      valIn.addEventListener('input', () => { row.value = valIn.value; syncUrl(); });
+      const descIn = h('input', { class: 'bd-in', 'data-field': 'description', placeholder: 'Description', spellcheck: 'false' });
+      descIn.value = row.description || '';
+      descIn.addEventListener('input', () => { row.description = descIn.value; });
+      return h('div', { class: 'bd-row kv-row' + (row.enabled === false ? ' kv-off' : '') },
+        keyIn, valIn, descIn,
+        h('button', { class: 'icon-btn bd-del', title: '删除', onclick: () => { list.splice(idx, 1); redraw(); syncUrl(); } }, '✕'),
+      );
+    };
+    list.forEach((row, idx) => wrap.append(mkRow(row, idx)));
+
+    // 末尾空行：一输入自动成行
+    const commitPhantom = (focusField) => {
+      const has = (phantom.key || '').trim() || (phantom.value || '').trim() || (phantom.description || '').trim();
+      if (!has) return;
+      list.push({ key: phantom.key || '', value: phantom.value || '', description: phantom.description || '', enabled: true });
+      sun_reset_phantom(phantom);
+      redraw();
+      syncUrl();
+      const rows = wrap.querySelectorAll('.bd-row:not(.bd-ph)');
+      const last = rows[rows.length - 1];
+      if (last && focusField) {
+        const t = last.querySelector(`[data-field="${focusField}"]`);
+        if (t) t.focus();
+      }
+    };
+    const phField = (field) => {
+      const inp = h('input', {
+        class: 'bd-in',
+        'data-field': field,
+        placeholder: field === 'key' ? 'Key' : field === 'value' ? 'Value' : 'Description',
+        spellcheck: 'false',
+      });
+      inp.value = phantom[field] || '';
+      inp.addEventListener('input', () => { phantom[field] = inp.value; commitPhantom(field); });
+      return inp;
+    };
+    wrap.append(h('div', { class: 'bd-row bd-ph' }, phField('key'), phField('value'), phField('description'), h('span', {})));
+  };
+
+  redraw();
+  return wrap;
 }
 
 const RAW_LANGS = [
