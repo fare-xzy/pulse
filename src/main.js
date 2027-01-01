@@ -21,7 +21,7 @@ import {
   collectRequestIds,
   countRequests,
 } from './store.js';
-import { fromPostman, toPostman } from './postman.js';
+import { fromPostman, toPostman, fromPostmanEnvironment } from './postman.js';
 import { fromOpenApi, fromHar, parseCurl } from './importers.js';
 import { runOne, buildRequest } from './run.js';
 import { GENERATORS, toCurl } from './codegen.js';
@@ -565,7 +565,7 @@ function openImportModal() {
         toast('读取文件失败: ' + (e && e.message ? e.message : e), 'err');
       }
     } }, '从文件选择 JSON…'),
-    h('div', { class: 'hint' }, '支持：Postman Collection v2.0/v2.1 JSON、OpenAPI 3 / Swagger JSON、HAR 抓包 JSON、cURL 命令、.env 变量文件（KEY=VALUE）。自动识别格式。'),
+    h('div', { class: 'hint' }, '支持：Postman Collection v2.0/v2.1（脚本 / 认证 / 各种 body / 变量 / 示例）、Postman 环境 JSON、OpenAPI 3 / Swagger JSON、HAR 抓包 JSON、cURL 命令、.env 变量文件（KEY=VALUE）。自动识别格式。'),
     ta,
     h('div', { class: 'modal-actions' },
       h('button', { class: 'btn', onclick: closeModal }, '取消'),
@@ -575,9 +575,12 @@ function openImportModal() {
   openModal('导入 Postman 集合', content, { width: 560 });
 }
 
-function addImportedCollection(name, items, variables = [], warnings = null) {
+function addImportedCollection(name, items, variables = [], warnings = null, extra = {}) {
   const colName = uniqueName(name, db.collections);
-  const col = { id: uid(), name: colName, description: '', items };
+  const col = { id: uid(), name: colName, description: extra.description || '', items };
+  if (extra.auth && extra.auth.type && extra.auth.type !== 'none') col.auth = extra.auth;
+  if (extra.preRequestScript) col.preRequestScript = extra.preRequestScript;
+  if (extra.testScript) col.testScript = extra.testScript;
   db.collections.push(col);
   state.expanded.add(col.id);
   expandFolders(items);
@@ -593,8 +596,7 @@ function addImportedCollection(name, items, variables = [], warnings = null) {
   const n = countRequests(col.items);
   const notes = [];
   if (warnings) {
-    if (warnings.scripts) notes.push(`${warnings.scripts} 个脚本已忽略`);
-    if (warnings.files) notes.push(`${warnings.files} 个文件上传项已忽略`);
+    if (warnings.files) notes.push(`${warnings.files} 个文件参数没有本地路径`);
     if (warnings.badAuth) notes.push(`${warnings.badAuth} 个认证类型暂不支持`);
   }
   toast(`已导入「${colName}」：${n} 个请求` + (notes.length ? '（' + notes.join('；') + '）' : ''));
@@ -666,10 +668,28 @@ function doImportPostman(text) {
     return;
   }
 
+  // Postman 环境文件（Export Environment）
+  if (json && (json._postman_variable_scope === 'environment' || (Array.isArray(json.values) && !json.item && !json.info))) {
+    try {
+      const env = fromPostmanEnvironment(json);
+      const created = { id: uid(), name: uniqueName(env.name, db.environments), vars: env.vars };
+      db.environments.push(created);
+      if (!db.activeEnvId) db.activeEnvId = created.id;
+      scheduleSave();
+      renderEnvSelect();
+      renderSidebar();
+      closeModal();
+      toast(`已导入环境「${created.name}」：${env.vars.length} 个变量`);
+    } catch (e) {
+      toast('环境导入失败: ' + (e.message || e), 'err');
+    }
+    return;
+  }
+
   // Postman Collection
   let parsed;
   try { parsed = fromPostman(json); } catch (e) { toast(e.message || '导入失败', 'err'); return; }
-  addImportedCollection(parsed.name, parsed.items, parsed.variables, parsed.warnings);
+  addImportedCollection(parsed.name, parsed.items, parsed.variables, parsed.warnings, parsed);
 }
 
 function openMockModal() {
