@@ -1342,6 +1342,8 @@ function renderTabs() {
 // ---------------------------------------------------------------- 工作区
 
 function renderWorkspace() {
+  if (state.rawCleanup) { state.rawCleanup(); state.rawCleanup = null; }
+  state.rawGutterSync = null;
   const w = els.workspace;
   w.innerHTML = '';
   const tab = activeTab();
@@ -1439,6 +1441,7 @@ function renderSubTabs(tab) {
 
 function refreshSubtabs(tab) {
   state.rawGutterSync = null;
+  if (state.rawCleanup) { state.rawCleanup(); state.rawCleanup = null; }
   const bar = els.workspace.querySelector('.sub-tabs');
   if (bar) bar.replaceWith(renderSubTabs(tab));
   const pane = document.getElementById('req-pane');
@@ -1803,7 +1806,9 @@ function renderRawPane(tab) {
     gutterIn.style.transform = `translateY(${-ta.scrollTop}px)`;
   };
 
-  // 行号：不换行时用一个 pre 文本（超快）；换行时（行数有限）用镜像层量每个逻辑行折成多高
+  // 行号：不换行时用一个 pre 文本（超快）；换行时（行数有限）只把「可能折行的长行」丢给镜像层量高度
+  const RAW_LINE_H = 21;
+  const RAW_CHAR_W = 7.6;
   const syncNumbers = (useWrap, lines) => {
     if (!useWrap) {
       const out = [];
@@ -1813,19 +1818,30 @@ function renderRawPane(tab) {
       return;
     }
     const cs = window.getComputedStyle(ta);
-    const w = Math.max(40, ta.clientWidth - parseFloat(cs.paddingLeft || 0) - parseFloat(cs.paddingRight || 0));
-    const m = rawMirrorEl();
-    m.style.width = w + 'px';
-    m.style.fontFamily = cs.fontFamily;
-    m.style.fontSize = cs.fontSize;
-    m.style.lineHeight = cs.lineHeight;
-    m.style.letterSpacing = cs.letterSpacing;
-    m.innerHTML = lines.map((ln) => `<div>${ln ? escapeHtml(ln) : '\u200b'}</div>`).join('');
-    const kids = m.children;
+    // 还没挂到页面上时 clientWidth 是 0：先按 640 估算，等 ResizeObserver 拿到真实宽度再重算
+    const cw = ta.clientWidth >= 60 ? ta.clientWidth : 640;
+    const w = Math.max(60, cw - parseFloat(cs.paddingLeft || 0) - parseFloat(cs.paddingRight || 0));
+    const capacity = Math.max(8, Math.floor((w / RAW_CHAR_W) * 0.92));
+    const heights = new Array(lines.length).fill(RAW_LINE_H);
+    const longIdx = [];
+    for (let i2 = 0; i2 < lines.length; i2 += 1) if (lines[i2].length > capacity) longIdx.push(i2);
+    if (longIdx.length) {
+      const m = rawMirrorEl();
+      m.style.width = w + 'px';
+      m.style.fontFamily = cs.fontFamily;
+      m.style.fontSize = cs.fontSize;
+      m.style.lineHeight = cs.lineHeight;
+      m.style.letterSpacing = cs.letterSpacing;
+      m.innerHTML = longIdx.map((i2) => `<div>${escapeHtml(lines[i2])}</div>`).join('');
+      const kids = m.children;
+      for (let j = 0; j < longIdx.length; j += 1) {
+        const hgt = (kids[j] && kids[j].offsetHeight) || RAW_LINE_H;
+        if (hgt > RAW_LINE_H) heights[longIdx[j]] = hgt;
+      }
+    }
     const out = [];
     for (let i2 = 0; i2 < lines.length; i2 += 1) {
-      const hgt = (kids[i2] && kids[i2].offsetHeight) || 21;
-      out.push(`<div class="raw-ln" style="height:${hgt}px">${i2 + 1}</div>`);
+      out.push(`<div class="raw-ln" style="height:${heights[i2]}px">${i2 + 1}</div>`);
     }
     gutterIn.innerHTML = out.join('');
   };
@@ -1911,8 +1927,18 @@ function renderRawPane(tab) {
   };
 
   editor.append(gutter, h('div', { class: 'raw-code-wrap' }, hlPre, ta));
+  // 同步画一次（宽度还没确定时按 640 估算，代价很小）；挂进 DOM 后由 ResizeObserver 按真实宽度重算行号
   paint();
   state.rawGutterSync = () => { if (state.rawWrap !== false) { const t3 = ta.value; const lines = t3.split('\n'); if (lines.length <= RAW_WRAP_MAX_LINES && t3.length <= RAW_WRAP_MAX_CHARS) syncNumbers(true, lines); } };
+  let lastW = -1;
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(() => {
+      const wNow = ta.clientWidth;
+      if (wNow > 0 && wNow !== lastW) { lastW = wNow; paint(); }
+    });
+    ro.observe(editor);
+    state.rawCleanup = () => { try { ro.disconnect(); } catch (e) { /* ignore */ } };
+  }
 
   return h('div', { class: 'raw-wrap' },
     h('div', { class: 'raw-toolbar' },
