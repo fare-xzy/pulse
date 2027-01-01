@@ -15,6 +15,7 @@ export function newRequest(partial = {}) {
     params: [],
     headers: [],
     bodyMode: 'none', // none | json | text | form | multipart | binary | graphql
+    rawLang: '', // raw 的内容类型：text | javascript | json | html | xml
     bodyText: '',
     bodyForm: [],
     bodyMultipart: [],

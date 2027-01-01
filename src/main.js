@@ -110,6 +110,7 @@ function recipeOf(draft) {
     params: draft.params,
     headers: draft.headers,
     bodyMode: draft.bodyMode,
+    rawLang: draft.rawLang || '',
     bodyText: draft.bodyText,
     bodyForm: draft.bodyForm,
     bodyMultipart: draft.bodyMultipart || [],
@@ -1112,138 +1113,292 @@ function kvRow(row, idx, list, redraw, opts) {
   );
 }
 
+const RAW_LANGS = [
+  ['text', 'Text'],
+  ['javascript', 'JavaScript'],
+  ['json', 'JSON'],
+  ['html', 'HTML'],
+  ['xml', 'XML'],
+];
+
+function rawLangOf(d) {
+  if (d.bodyMode === 'json') return 'json';
+  if (d.bodyMode === 'text') return d.rawLang && d.rawLang !== 'json' ? d.rawLang : 'text';
+  return d.rawLang || 'json';
+}
+
+function bodyUiMode(d) {
+  if (d.bodyMode === 'json' || d.bodyMode === 'text') return 'raw';
+  return d.bodyMode || 'none';
+}
+
 function renderBodyPane(tab) {
   const d = tab.draft;
-  const modes = [['none', '无'], ['json', 'JSON'], ['graphql', 'GraphQL'], ['text', '纯文本'], ['form', '表单 urlencoded'], ['multipart', 'multipart 表单'], ['binary', '二进制文件']];
-  const modeBar = h('div', { class: 'body-modes' },
-    modes.map(([id, label]) =>
-      h('button', {
-        class: 'chip' + (d.bodyMode === id ? ' active' : ''),
-        onclick: () => { d.bodyMode = id; refreshSubtabs(tab); },
-      }, label),
-    ),
+  if (!d.rawLang) d.rawLang = rawLangOf(d);
+  const opts = [
+    ['none', 'none'],
+    ['multipart', 'form-data'],
+    ['form', 'x-www-form-urlencoded'],
+    ['raw', 'raw'],
+    ['binary', 'binary'],
+    ['graphql', 'GraphQL'],
+  ];
+  const cur = bodyUiMode(d);
+  const modeRow = h('div', { class: 'body-radio-row' },
+    opts.map(([id, label]) => {
+      const radio = h('input', { type: 'radio', name: 'pulse-body-mode', value: id });
+      radio.checked = cur === id;
+      radio.addEventListener('change', () => {
+        if (!radio.checked) return;
+        if (id === 'raw') {
+          const lang = d.rawLang || 'json';
+          d.rawLang = lang;
+          d.bodyMode = lang === 'json' ? 'json' : 'text';
+        } else {
+          d.bodyMode = id;
+        }
+        refreshSubtabs(tab);
+      });
+      return h('label', { class: 'body-radio' + (cur === id ? ' active' : '') }, radio, h('span', {}, label));
+    }),
   );
-  const wrap = h('div', { class: 'body-pane' }, modeBar);
-  if (d.bodyMode === 'json' || d.bodyMode === 'text') {
-    const ta = h('textarea', {
-      class: 'body-textarea',
-      spellcheck: 'false',
-      placeholder: d.bodyMode === 'json' ? '{\n  "key": "value"\n}' : '请求体文本…',
-      oninput: (e) => { d.bodyText = e.target.value; },
-    });
-    ta.value = d.bodyText || '';
-    const tools = h('div', { class: 'body-tools' });
-    if (d.bodyMode === 'json') {
-      tools.append(
-        h('button', { class: 'btn btn-ghost', onclick: () => {
-          try {
-            d.bodyText = JSON.stringify(JSON.parse(ta.value || 'null'), null, 2);
-            ta.value = d.bodyText;
-            toast('已格式化');
-          } catch (e) { toast('JSON 格式有误: ' + e.message, 'err'); }
-        } }, '格式化 JSON'),
-        h('button', { class: 'btn btn-ghost', onclick: () => {
-          try { d.bodyText = JSON.stringify(JSON.parse(ta.value || 'null')); ta.value = d.bodyText; toast('已压缩'); }
-          catch (e) { toast('JSON 格式有误: ' + e.message, 'err'); }
-        } }, '压缩'),
-      );
-    }
-    wrap.append(tools, ta);
-  } else if (d.bodyMode === 'graphql') {
-    const qTa = h('textarea', {
-      class: 'body-textarea', spellcheck: 'false',
-      placeholder: 'query Users($page: Int) {\n  users(page: $page) { id name }\n}',
-      oninput: (e) => { d.graphqlQuery = e.target.value; },
-    });
-    qTa.value = d.graphqlQuery || '';
-    const vTa = h('textarea', {
-      class: 'body-textarea gql-vars', spellcheck: 'false',
-      placeholder: '{ "page": 1 }',
-      oninput: (e) => { d.graphqlVariables = e.target.value; },
-    });
-    vTa.value = d.graphqlVariables || '';
-    wrap.append(
-      h('div', { class: 'hint' }, 'GraphQL：发送时拼成 {"query": ..., "variables": ...} 的 JSON POST，自动带 Content-Type: application/json'),
-      h('div', { class: 'script-label' }, 'Query'),
-      qTa,
-      h('div', { class: 'script-label' }, 'Variables（JSON，可空）'),
-      vTa,
-    );
-  } else if (d.bodyMode === 'form') {
-    wrap.append(h('div', { class: 'hint' }, '发送时拼成 a=1&b=2，并自动设置 Content-Type: application/x-www-form-urlencoded'));
-    wrap.append(kvTable(d.bodyForm, { placeholderKey: '字段名', placeholderValue: '字段值' }));
-  } else if (d.bodyMode === 'multipart') {
-    wrap.append(h('div', { class: 'hint' }, 'multipart/form-data：文本字段与文件字段混发，边界和 Content-Type 由后端生成'));
-    wrap.append(renderMultipartPane(tab));
-  } else if (d.bodyMode === 'binary') {
-    wrap.append(renderBinaryPane(tab));
-  } else {
-    wrap.append(h('div', { class: 'hint' }, '不发请求体'));
-  }
+  const wrap = h('div', { class: 'body-pane' }, modeRow);
+  if (cur === 'raw') wrap.append(renderRawPane(tab));
+  else if (cur === 'graphql') wrap.append(renderGraphqlPane(tab));
+  else if (cur === 'form' || cur === 'multipart') wrap.append(renderBodyFormPane(tab, cur));
+  else if (cur === 'binary') wrap.append(renderBinaryPane(tab));
+  else wrap.append(h('div', { class: 'body-none-hint' }, '这个请求没有 body'));
   return wrap;
 }
 
-function renderMultipartPane(tab) {
+function renderRawPane(tab) {
   const d = tab.draft;
-  if (!Array.isArray(d.bodyMultipart)) d.bodyMultipart = [];
-  const list = d.bodyMultipart;
-  const wrap = h('div', { class: 'mp' });
+  const lang = rawLangOf(d);
+
+  const ta = h('textarea', {
+    class: 'raw-textarea',
+    spellcheck: 'false',
+    placeholder: lang === 'json' ? '{\n  "key": "value"\n}' : '请求体…',
+  });
+  ta.value = d.bodyText || '';
+
+  const gutter = h('div', { class: 'raw-gutter' });
+  const syncGutter = () => {
+    const lines = Math.max(1, (ta.value.match(/\n/g) || []).length + 1);
+    let out = '';
+    for (let i = 1; i <= lines; i += 1) out += i + '\n';
+    gutter.textContent = out;
+    gutter.scrollTop = ta.scrollTop;
+  };
+  ta.addEventListener('input', () => { d.bodyText = ta.value; syncGutter(); });
+  ta.addEventListener('scroll', () => { gutter.scrollTop = ta.scrollTop; });
+  syncGutter();
+
+  const langSel = h('select', { class: 'raw-lang-select', title: 'raw 的内容类型（决定自动带的 Content-Type）' },
+    RAW_LANGS.map(([v, l]) => h('option', { value: v }, l)));
+  langSel.value = lang;
+  langSel.addEventListener('change', () => {
+    d.rawLang = langSel.value;
+    d.bodyMode = d.rawLang === 'json' ? 'json' : 'text';
+    refreshSubtabs(tab);
+  });
+
+  const beautify = () => {
+    const l = rawLangOf(d);
+    const text = ta.value || '';
+    if (!text.trim()) return;
+    if (l === 'json') {
+      try {
+        d.bodyText = JSON.stringify(JSON.parse(text), null, 2);
+        ta.value = d.bodyText;
+        syncGutter();
+        toast('已美化');
+      } catch (e) { toast('JSON 格式有误: ' + e.message, 'err'); }
+    } else if (l === 'xml' || l === 'html') {
+      d.bodyText = formatXml(text);
+      ta.value = d.bodyText;
+      syncGutter();
+      toast('已美化');
+    } else {
+      toast('当前类型不支持美化（JSON / XML / HTML 可以）', 'err');
+    }
+  };
+
+  return h('div', { class: 'raw-wrap' },
+    h('div', { class: 'raw-toolbar' },
+      langSel,
+      h('button', { class: 'btn btn-ghost raw-beautify', title: '格式化（Beautify）', onclick: beautify }, 'Beautify'),
+    ),
+    h('div', { class: 'raw-editor' }, gutter, ta),
+  );
+}
+
+function renderGraphqlPane(tab) {
+  const d = tab.draft;
+  const qTa = h('textarea', {
+    class: 'gql-textarea', spellcheck: 'false',
+    placeholder: 'query Users($page: Int) {\n  users(page: $page) { id name }\n}',
+    oninput: (e) => { d.graphqlQuery = e.target.value; },
+  });
+  qTa.value = d.graphqlQuery || '';
+  const vTa = h('textarea', {
+    class: 'gql-textarea', spellcheck: 'false',
+    placeholder: '{ "page": 1 }',
+    oninput: (e) => { d.graphqlVariables = e.target.value; },
+  });
+  vTa.value = d.graphqlVariables || '';
+  return h('div', { class: 'gql-grid' },
+    h('div', { class: 'gql-col' }, h('div', { class: 'gql-col-head' }, 'QUERY'), qTa),
+    h('div', { class: 'gql-col' }, h('div', { class: 'gql-col-head' }, 'GRAPHQL VARIABLES'), vTa),
+  );
+}
+
+/** form-data / x-www-form-urlencoded 的表格式编辑（Key | 类型? | Value | Description + Bulk Edit） */
+function renderBodyFormPane(tab, kind) {
+  const d = tab.draft;
+  const isMp = kind === 'multipart';
+  const listKey = isMp ? 'bodyMultipart' : 'bodyForm';
+  if (!Array.isArray(d[listKey])) d[listKey] = [];
+  const list = d[listKey];
+  const wrap = h('div', { class: 'bd-table' });
+
   const redraw = () => {
     wrap.innerHTML = '';
-    list.forEach((row, idx) => {
-      const keyIn = h('input', { class: 'mp-key', placeholder: '字段名', spellcheck: 'false' });
+    const bulk = !!tab.bulkBody;
+    const heads = isMp
+      ? [h('span', { class: 'bd-h' }, 'Key'), h('span', {}), h('span', { class: 'bd-h' }, 'Value'), h('span', { class: 'bd-h' }, 'Description')]
+      : [h('span', { class: 'bd-h' }, 'Key'), h('span', { class: 'bd-h' }, 'Value'), h('span', { class: 'bd-h' }, 'Description')];
+    wrap.append(h('div', { class: 'bd-head' + (isMp ? ' bd-mp' : '') },
+      ...heads,
+      h('button', {
+        class: 'btn btn-ghost bd-bulk',
+        title: '批量编辑（文本）',
+        onclick: () => { tab.bulkBody = !bulk; redraw(); },
+      }, bulk ? '表格编辑' : 'Bulk Edit'),
+    ));
+
+    if (bulk) {
+      const ta = h('textarea', {
+        class: 'body-textarea bd-bulk-ta',
+        spellcheck: 'false',
+        placeholder: isMp ? '每行一个：字段名: 值（文件写 字段名: @/path/to/file）' : '每行一个：字段名: 值',
+      });
+      ta.value = list.filter((x) => x.enabled !== false)
+        .map((x) => `${x.key || ''}: ${isMp && x.type === 'file' ? '@' + (x.filePath || '') : (x.value || '')}`)
+        .join('\n');
+      ta.addEventListener('input', () => {
+        const rows = [];
+        for (const line of ta.value.split(/\r?\n/)) {
+          const t = line.trim();
+          if (!t) continue;
+          const i = t.indexOf(':');
+          const k = i > 0 ? t.slice(0, i).trim() : t;
+          const v = i > 0 ? t.slice(i + 1).trim() : '';
+          if (isMp && v.startsWith('@')) rows.push({ key: k, value: '', type: 'file', filePath: v.slice(1), description: '', enabled: true });
+          else rows.push({ key: k, value: v, type: 'text', filePath: '', description: '', enabled: true });
+        }
+        list.length = 0;
+        list.push(...rows);
+      });
+      wrap.append(ta);
+      return;
+    }
+
+    const mkRow = (row, idx) => {
+      const keyIn = h('input', { class: 'bd-in', 'data-field': 'key', placeholder: 'Key', spellcheck: 'false' });
       keyIn.value = row.key || '';
       keyIn.addEventListener('input', () => { row.key = keyIn.value; });
+      const descIn = h('input', { class: 'bd-in', 'data-field': 'description', placeholder: 'Description', spellcheck: 'false' });
+      descIn.value = row.description || '';
+      descIn.addEventListener('input', () => { row.description = descIn.value; });
 
-      const typeSel = h('select', { class: 'mp-type' }, h('option', { value: 'text' }, '文本'), h('option', { value: 'file' }, '文件'));
-      typeSel.value = row.type === 'file' ? 'file' : 'text';
-      typeSel.addEventListener('change', () => { row.type = typeSel.value; redraw(); });
-
+      let typeCell = null;
       let valEl;
-      if (row.type === 'file') {
-        const pathIn = h('input', { class: 'mp-val', placeholder: '点击选择文件…', readonly: true });
-        pathIn.value = row.filePath || '';
-        pathIn.addEventListener('click', async () => {
-          const p = await api.openAnyFile();
-          if (p) { row.filePath = p; redraw(); }
-        });
-        valEl = pathIn;
+      if (isMp) {
+        typeCell = h('select', { class: 'bd-type', title: '字段类型' },
+          h('option', { value: 'text' }, 'Text'), h('option', { value: 'file' }, 'File'));
+        typeCell.value = row.type === 'file' ? 'file' : 'text';
+        typeCell.addEventListener('change', () => { row.type = typeCell.value; redraw(); });
+        if (row.type === 'file') {
+          const fileIn = h('input', { class: 'bd-in bd-file', 'data-field': 'value', placeholder: '点击选择文件…', readonly: true });
+          fileIn.value = row.filePath || '';
+          fileIn.addEventListener('click', async () => {
+            const p = await api.openAnyFile();
+            if (p) { row.filePath = p; fileIn.value = p; }
+          });
+          valEl = fileIn;
+        } else {
+          valEl = h('input', { class: 'bd-in', 'data-field': 'value', placeholder: 'Value', spellcheck: 'false' });
+          valEl.value = row.value || '';
+          valEl.addEventListener('input', () => { row.value = valEl.value; });
+        }
       } else {
-        const valIn = h('input', { class: 'mp-val', placeholder: '值', spellcheck: 'false' });
-        valIn.value = row.value || '';
-        valIn.addEventListener('input', () => { row.value = valIn.value; });
-        valEl = valIn;
+        valEl = h('input', { class: 'bd-in', 'data-field': 'value', placeholder: 'Value', spellcheck: 'false' });
+        valEl.value = row.value || '';
+        valEl.addEventListener('input', () => { row.value = valEl.value; });
       }
 
-      const cb = h('input', { type: 'checkbox', class: 'kv-enable', title: '启用/停用' });
-      cb.checked = row.enabled !== false;
-      cb.addEventListener('change', () => { row.enabled = cb.checked; });
+      const cells = isMp ? [keyIn, typeCell, valEl, descIn] : [keyIn, valEl, descIn];
+      return h('div', { class: 'bd-row' + (isMp ? ' bd-mp' : '') },
+        ...cells,
+        h('button', { class: 'icon-btn bd-del', title: '删除', onclick: () => { list.splice(idx, 1); redraw(); } }, '✕'),
+      );
+    };
 
-      wrap.append(h('div', { class: 'mp-row' + (row.enabled === false ? ' kv-off' : '') },
-        cb, keyIn, typeSel, valEl,
-        h('button', { class: 'icon-btn', title: '删除', onclick: () => { list.splice(idx, 1); redraw(); } }, '✕'),
-      ));
-    });
-    wrap.append(h('button', { class: 'btn btn-ghost kv-add', onclick: () => { list.push({ key: '', value: '', type: 'text', filePath: '', enabled: true }); redraw(); } }, '＋ 添加字段'));
+    list.forEach((row, idx) => wrap.append(mkRow(row, idx)));
+
+    // 末尾空行：一输入就自动变成新的一行（Postman 的写法）
+    const ph = { key: '', value: '', description: '' };
+    const phField = (field) => {
+      const inp = h('input', {
+        class: 'bd-in',
+        'data-field': field,
+        placeholder: field === 'key' ? 'Key' : field === 'value' ? 'Value' : 'Description',
+        spellcheck: 'false',
+      });
+      inp.addEventListener('input', () => {
+        ph[field] = inp.value;
+        if (!ph.key && !ph.value && !ph.description) return;
+        list.push(isMp
+          ? { key: ph.key, value: ph.value, description: ph.description, type: 'text', filePath: '', enabled: true }
+          : { key: ph.key, value: ph.value, description: ph.description, enabled: true });
+        redraw();
+        const rows = wrap.querySelectorAll('.bd-row:not(.bd-ph)');
+        const last = rows[rows.length - 1];
+        if (last) {
+          const t = last.querySelector(`[data-field="${field}"]`);
+          if (t) t.focus();
+        }
+      });
+      return inp;
+    };
+    const phCells = isMp
+      ? [phField('key'), h('span', { class: 'bd-type-empty' }), phField('value'), phField('description')]
+      : [phField('key'), phField('value'), phField('description')];
+    wrap.append(h('div', { class: 'bd-row bd-ph' + (isMp ? ' bd-mp' : '') }, ...phCells, h('span', {})));
   };
+
   redraw();
   return wrap;
 }
 
 function renderBinaryPane(tab) {
   const d = tab.draft;
-  const pathIn = h('input', { class: 'text-input', placeholder: '未选择文件', readonly: true });
-  pathIn.value = d.bodyFile || '';
+  const label = d.bodyFile ? String(d.bodyFile).split(/[\\/]/).pop() : 'Select file';
   return h('div', { class: 'body-pane' },
-    h('div', { class: 'hint' }, '把文件原始字节作为请求体发送（Content-Type 按后缀自动推断，也可在 Headers 里手动指定）'),
     h('div', { class: 'field-row' },
-      pathIn,
-      h('button', { class: 'btn', onclick: async () => {
-        const p = await api.openAnyFile();
-        if (p) { d.bodyFile = p; refreshSubtabs(tab); }
-      } }, '选择文件…'),
-      h('button', { class: 'btn btn-ghost', onclick: () => { d.bodyFile = ''; refreshSubtabs(tab); } }, '清除'),
+      h('button', {
+        class: 'file-pick-btn',
+        title: d.bodyFile || '选择要发送的文件',
+        onclick: async () => {
+          const p = await api.openAnyFile();
+          if (p) { d.bodyFile = p; refreshSubtabs(tab); }
+        },
+      }, label),
+      d.bodyFile ? h('button', { class: 'btn btn-ghost', onclick: () => { d.bodyFile = ''; refreshSubtabs(tab); } }, '清除') : null,
     ),
+    d.bodyFile ? h('div', { class: 'hint' }, d.bodyFile) : null,
+    h('div', { class: 'hint' }, '把文件原始字节作为请求体发送（Content-Type 按后缀自动推断，也可在 Headers 里手动指定）'),
   );
 }
 

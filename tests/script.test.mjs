@@ -123,6 +123,17 @@ ok('authcode 无 token 时不带 Authorization', ac && !ac.headers.some(([k]) =>
 const ac2 = await br2({ method: 'GET', url: 'https://x.test/a', headers: [], bodyMode: 'none', auth: { type: 'oauth2', oauth2: { mode: 'authcode', tokenUrl: '', clientId: '', clientSecret: '', accessToken: 'AT-9', expiresAt: 0 } } }, {});
 ok('authcode 有 token 时带 Bearer', ac2 && ac2.headers.some(([k, v]) => /authorization/i.test(k) && v === 'Bearer AT-9'));
 
+// ---- 6.7 raw 模式：按 rawLang 自动带 Content-Type ----
+const { buildRequest: bReq } = await import('../src/run.js');
+const rawJs = await bReq({ method: 'POST', url: 'https://x.test/j', headers: [], bodyMode: 'text', rawLang: 'javascript', bodyText: 'console.log(1)' }, {});
+ok('raw javascript 带 application/javascript', rawJs.headers.some(([k, v]) => /content-type/i.test(k) && v === 'application/javascript') && rawJs.body === 'console.log(1)');
+const rawXml = await bReq({ method: 'POST', url: 'https://x.test/x', headers: [], bodyMode: 'text', rawLang: 'xml', bodyText: '<a/>' }, {});
+ok('raw xml 带 application/xml', rawXml.headers.some(([k, v]) => /content-type/i.test(k) && v === 'application/xml'));
+const rawTxt = await bReq({ method: 'POST', url: 'https://x.test/t', headers: [], bodyMode: 'text', rawLang: 'text', bodyText: 'hi' }, {});
+ok('raw text 带 text/plain', rawTxt.headers.some(([k, v]) => /content-type/i.test(k) && v === 'text/plain'));
+const rawJson = await bReq({ method: 'POST', url: 'https://x.test/j', headers: [], bodyMode: 'json', rawLang: 'json', bodyText: '{"a":1}' }, {});
+ok('raw json 仍带 application/json', rawJson.headers.some(([k, v]) => /content-type/i.test(k) && v === 'application/json'));
+
 // ---- 7. GraphQL 组装 + Postman graphql 往返 ----
 const { buildRequest } = await import('../src/run.js');
 const gq = await buildRequest({ method: 'POST', url: 'https://x.test/graphql', headers: [], bodyMode: 'graphql', graphqlQuery: 'query { me { id } }', graphqlVariables: '{"a":1}' }, {});

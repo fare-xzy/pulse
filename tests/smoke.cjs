@@ -153,11 +153,58 @@ console.error = (...a) => { errors.push(a.join(' ')); origErr(...a); };
   // Body 6 种模式 / Auth 5 种选项
   const subBtns = [...d.querySelectorAll('.sub-tabs .sub-tab')];
   subBtns.find((b) => b.textContent.startsWith('Body')).click();
-  check('Body 有 7 种模式(含 GraphQL)', d.querySelectorAll('.body-modes .chip').length === 7);
-  // GraphQL 模式渲染两个文本框
-  [...d.querySelectorAll('.body-modes .chip')].find((c) => c.textContent === 'GraphQL').click();
+  const bodyRadios = [...d.querySelectorAll('.body-radio')];
+  check('Body 6 种模式单选（none/form-data/x-www-form-urlencoded/raw/binary/GraphQL）',
+    bodyRadios.length === 6 && bodyRadios.map((r) => r.textContent).join(',') === 'none,form-data,x-www-form-urlencoded,raw,binary,GraphQL');
+  const pickMode = (name) => {
+    // 每次重新查：施 previous 操作会重渲染，旧节点已失效
+    const r = [...d.querySelectorAll('.body-radio')].find((x) => x.textContent === name).querySelector('input');
+    r.click();
+  };
+
+  // raw：行号 + 类型下拉（5 种）+ Beautify + 1 个 textarea
+  pickMode('raw');
   await new Promise((r) => setTimeout(r, 20));
-  check('GraphQL 模式 2 个文本框', d.querySelectorAll('#req-pane textarea').length === 2);
+  check('raw 默认类型 JSON', (d.querySelector('.raw-lang-select') || {}).value === 'json' && d.querySelectorAll('.raw-lang-select option').length === 5);
+  const rawTa = d.querySelector('.raw-textarea');
+  check('raw 编辑器有行号与 Beautify', !!rawTa && !!d.querySelector('.raw-gutter') && [...d.querySelectorAll('#req-pane .btn')].some((b) => b.textContent === 'Beautify'));
+  check('raw 行号初始 1 行', d.querySelector('.raw-gutter').textContent.trim() === '1');
+  rawTa.value = '{\n  "a":1\n}';
+  rawTa.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  check('raw 输入后行号变 3 行', d.querySelector('.raw-gutter').textContent.trim() === '1\n2\n3');
+  // 切换类型到 JavaScript → bodyMode 变 text + rawLang=javascript
+  const langSel = d.querySelector('.raw-lang-select');
+  langSel.value = 'javascript';
+  langSel.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 20));
+  check('raw 切 JavaScript 后保持 raw 且下拉为 javascript', (d.querySelector('.raw-lang-select') || {}).value === 'javascript');
+
+  // form-data：Key|类型|Value|Description 表 + 自动新增行 + Bulk Edit
+  pickMode('form-data');
+  await new Promise((r) => setTimeout(r, 20));
+  check('form-data 表格有 4 列表头 + Bulk Edit', d.querySelectorAll('.bd-head.bd-mp .bd-h').length === 3 && [...d.querySelectorAll('#req-pane .btn')].some((b) => b.textContent === 'Bulk Edit'));
+  const phKey = d.querySelector('.bd-ph [data-field="key"]');
+  phKey.value = 'avatar';
+  phKey.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 20));
+  check('form-data 输入自动成行', [...d.querySelectorAll('.bd-row:not(.bd-ph) [data-field="key"]')].some((i) => i.value === 'avatar'));
+  check('form-data 行有类型下拉(Text/File)', (() => { const sel = d.querySelector('.bd-row:not(.bd-ph) .bd-type'); return sel && [...sel.options].map((o) => o.textContent).join(',') === 'Text,File'; })());
+
+  // x-www-form-urlencoded：3 列表头
+  pickMode('x-www-form-urlencoded');
+  await new Promise((r) => setTimeout(r, 20));
+  check('urlencoded 有 Key/Value/Description 表头', d.querySelectorAll('.bd-head .bd-h').length === 3 && !d.querySelector('.bd-head.bd-mp'));
+
+  // binary：Select file 按钮
+  pickMode('binary');
+  await new Promise((r) => setTimeout(r, 20));
+  check('binary 有 Select file 按钮', (d.querySelector('.file-pick-btn') || {}).textContent === 'Select file');
+
+  // GraphQL：QUERY / GRAPHQL VARIABLES 双栏，2 个文本框
+  pickMode('GraphQL');
+  await new Promise((r) => setTimeout(r, 20));
+  check('GraphQL 模式 2 个文本框 + 双栏标题', d.querySelectorAll('#req-pane textarea').length === 2
+    && [...d.querySelectorAll('.gql-col-head')].map((x) => x.textContent).join('|') === 'QUERY|GRAPHQL VARIABLES');
 
   // Headers 批量编辑
   [...d.querySelectorAll('.sub-tabs .sub-tab')].find((b) => b.textContent.startsWith('Headers')).click();

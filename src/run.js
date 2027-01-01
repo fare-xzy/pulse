@@ -103,6 +103,9 @@ export async function buildRequest(draft, vars) {
   } else if (d.bodyMode === 'text') {
     const text = interpolate(d.bodyText || '', vars);
     if (text !== '') body = text;
+    const lang = d.rawLang && d.rawLang !== 'json' ? d.rawLang : 'text';
+    const rawCt = { text: 'text/plain', javascript: 'application/javascript', html: 'text/html', xml: 'application/xml' }[lang];
+    if (text !== '' && rawCt && !hasCT) { headers.push(['Content-Type', rawCt]); seenLower.add('content-type'); }
   } else if (d.bodyMode === 'form') {
     const pairs = (d.bodyForm || []).filter((p) => p.enabled !== false && (p.key || p.value));
     if (pairs.length) {

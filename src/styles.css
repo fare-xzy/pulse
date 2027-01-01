@@ -629,3 +629,44 @@ mark { background: #ffe58f; color: #111; border-radius: 2px; padding: 0 1px; }
 .request-bar .save-btn, .request-bar .code-btn { height: 38px; border-radius: var(--radius); }
 .request-bar .code-btn { display: inline-flex; align-items: center; padding: 0 12px; }
 .request-bar .save-btn { padding: 0 12px; }
+
+/* ---------------- Body 页（单选模式 + raw / form-data / urlencoded / binary / GraphQL） ---------------- */
+.body-radio-row { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; padding: 2px 0 10px; }
+.body-radio { display: inline-flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--text-2); cursor: pointer; }
+.body-radio input[type="radio"] { margin: 0; width: 14px; height: 14px; accent-color: var(--accent); cursor: pointer; }
+.body-radio.active { color: var(--text); font-weight: 600; }
+.body-none-hint { color: var(--dim); font-size: 12.5px; padding: 18px 2px; }
+
+.raw-wrap { display: flex; flex-direction: column; gap: 6px; }
+.raw-toolbar { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.raw-lang-select { height: 26px; padding: 0 8px; border-radius: 7px; background: var(--panel-2); border: 1px solid var(--line-soft); font-size: 12px; color: var(--text-2); cursor: pointer; }
+.raw-editor { display: flex; min-height: 170px; max-height: 320px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--panel-2); overflow: hidden; }
+.raw-editor:focus-within { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft); }
+.raw-gutter { flex: 0 0 40px; padding: 8px 6px 8px 0; text-align: right; font-family: var(--mono); font-size: 12px; line-height: 1.6; color: var(--dim); overflow: hidden; white-space: pre; user-select: none; }
+.raw-textarea { flex: 1; min-width: 0; padding: 8px 10px 8px 8px; border: none; background: transparent; font-family: var(--mono); font-size: 12px; line-height: 1.6; resize: none; outline: none; }
+
+.bd-table { display: flex; flex-direction: column; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); overflow: hidden; }
+.bd-head, .bd-row { display: grid; grid-template-columns: 1.1fr 1.3fr 1fr 28px; align-items: center; }
+.bd-head.bd-mp, .bd-row.bd-mp { grid-template-columns: 1fr 86px 1.3fr 1fr 28px; }
+.bd-head { background: var(--panel-2); border-bottom: 1px solid var(--line-soft); min-height: 32px; }
+.bd-h { padding: 0 10px; font-size: 11.5px; color: var(--dim); }
+.bd-bulk { height: 26px; font-size: 12px; justify-self: end; margin-right: 4px; }
+.bd-row { border-bottom: 1px solid var(--line-soft); }
+.bd-row:last-child { border-bottom: none; }
+.bd-in { height: 32px; padding: 0 10px; border: none; background: transparent; font-family: var(--mono); font-size: 12px; color: var(--text-2); min-width: 0; border-right: 1px solid var(--line-soft); }
+.bd-in:focus { background: var(--panel); box-shadow: inset 0 0 0 1px var(--accent-line); outline: none; }
+.bd-in::placeholder { color: var(--dim); }
+.bd-type { height: 26px; margin: 0 6px; padding: 0 4px; border: 1px solid var(--line-soft); border-radius: 6px; background: var(--panel); font-size: 11.5px; color: var(--muted); cursor: pointer; }
+.bd-del { justify-self: center; opacity: 0; }
+.bd-row:hover .bd-del { opacity: 1; }
+.bd-ph { background: transparent; }
+.bd-bulk-ta { border: none; border-radius: 0; min-height: 140px; }
+
+.gql-grid { display: grid; grid-template-columns: 1.35fr 1fr; gap: 10px; }
+.gql-col { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.gql-col-head { font-size: 11px; letter-spacing: .05em; color: var(--muted); font-weight: 700; }
+.gql-textarea { min-height: 170px; height: 200px; resize: vertical; padding: 8px 10px; border: 1px solid var(--line-soft); border-radius: var(--radius-sm); background: var(--panel-2); font-family: var(--mono); font-size: 12px; line-height: 1.6; }
+.gql-textarea:focus { border-color: var(--accent-line); box-shadow: 0 0 0 3px var(--accent-soft); }
+
+.file-pick-btn { height: 32px; padding: 0 12px; min-width: 220px; text-align: left; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel-2); color: var(--muted); font-size: 12.5px; cursor: pointer; }
+.file-pick-btn:hover { border-color: var(--dim); color: var(--text-2); background: var(--panel); }
