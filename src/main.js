@@ -1113,6 +1113,14 @@ function kvRow(row, idx, list, redraw, opts) {
   );
 }
 
+function sun_reset_phantom(ph) {
+  ph.key = '';
+  ph.value = '';
+  ph.description = '';
+  ph.type = 'text';
+  ph.filePath = '';
+}
+
 const RAW_LANGS = [
   ['text', 'Text'],
   ['javascript', 'JavaScript'],
@@ -1261,6 +1269,8 @@ function renderBodyFormPane(tab, kind) {
   if (!Array.isArray(d[listKey])) d[listKey] = [];
   const list = d[listKey];
   const wrap = h('div', { class: 'bd-table' });
+  // 末尾空行的状态（跨 redraw 保留：切换类型/勾文件时不丢）
+  const phantom = { key: '', value: '', description: '', type: 'text', filePath: '' };
 
   const redraw = () => {
     wrap.innerHTML = '';
@@ -1353,8 +1363,23 @@ function renderBodyFormPane(tab, kind) {
 
     list.forEach((row, idx) => wrap.append(mkRow(row, idx)));
 
-    // 末尾空行：一输入就自动变成新的一行（Postman 的写法）
-    const ph = { key: '', value: '', description: '' };
+    // 末尾空行：类型可以原地切 File，一输入内容 / 选了文件就变成正式的一行
+    const commitPhantom = (focusField) => {
+      const has = (phantom.key || '').trim() || (phantom.value || '').trim() || (phantom.description || '').trim()
+        || (isMp && phantom.type === 'file' && phantom.filePath);
+      if (!has) return;
+      list.push(isMp
+        ? { key: phantom.key || '', value: phantom.value || '', description: phantom.description || '', type: phantom.type, filePath: phantom.filePath || '', enabled: true }
+        : { key: phantom.key || '', value: phantom.value || '', description: phantom.description || '', enabled: true });
+      sun_reset_phantom(phantom);
+      redraw();
+      const rows = wrap.querySelectorAll('.bd-row:not(.bd-ph)');
+      if (focusField && rows.length) {
+        const last = rows[rows.length - 1];
+        const t = last.querySelector(`[data-field="${focusField}"]`);
+        if (t) t.focus();
+      }
+    };
     const phField = (field) => {
       const inp = h('input', {
         class: 'bd-in',
@@ -1362,39 +1387,35 @@ function renderBodyFormPane(tab, kind) {
         placeholder: field === 'key' ? 'Key' : field === 'value' ? 'Value' : 'Description',
         spellcheck: 'false',
       });
-      inp.addEventListener('input', () => {
-        ph[field] = inp.value;
-        if (!ph.key && !ph.value && !ph.description) return;
-        list.push(isMp
-          ? { key: ph.key, value: ph.value, description: ph.description, type: 'text', filePath: '', enabled: true }
-          : { key: ph.key, value: ph.value, description: ph.description, enabled: true });
-        redraw();
-        const rows = wrap.querySelectorAll('.bd-row:not(.bd-ph)');
-        const last = rows[rows.length - 1];
-        if (last) {
-          const t = last.querySelector(`[data-field="${field}"]`);
-          if (t) t.focus();
-        }
-      });
+      inp.value = phantom[field] || '';
+      inp.addEventListener('input', () => { phantom[field] = inp.value; commitPhantom(field); });
       return inp;
     };
-    // 空行的类型下拉：选 File 直接新建一行文件参数
     let phType = null;
     if (isMp) {
       phType = h('select', { class: 'bd-type', title: '字段类型' },
         h('option', { value: 'text' }, 'Text'), h('option', { value: 'file' }, 'File'));
-      phType.value = 'text';
-      phType.addEventListener('change', () => {
-        if (phType.value !== 'file') return;
-        list.push({ key: '', value: '', type: 'file', filePath: '', description: '', enabled: true });
-        redraw();
-        const rows = wrap.querySelectorAll('.bd-row:not(.bd-ph)');
-        const last = rows[rows.length - 1];
-        if (last) { const k = last.querySelector('[data-field="key"]'); if (k) k.focus(); }
-      });
+      phType.value = phantom.type;
+      phType.addEventListener('change', () => { phantom.type = phType.value; redraw(); });
+    }
+    let phValEl;
+    if (isMp && phantom.type === 'file') {
+      phValEl = h('div', { class: 'bd-file-cell' },
+        h('button', {
+          class: 'bd-file-btn' + (phantom.filePath ? ' has-file' : ''),
+          title: phantom.filePath || '点击选择要上传的文件',
+          onclick: async () => {
+            const p = await api.openAnyFile();
+            if (p) { phantom.filePath = p; commitPhantom((phantom.key || '').trim() ? null : 'key'); }
+          },
+        }, phantom.filePath ? String(phantom.filePath).split(/[\\/]/).pop() : '选择文件…'),
+        phantom.filePath ? h('button', { class: 'bd-file-clear', title: '清除已选文件', onclick: () => { phantom.filePath = ''; redraw(); } }, '✕') : null,
+      );
+    } else {
+      phValEl = phField('value');
     }
     const phCells = isMp
-      ? [phField('key'), phType, phField('value'), phField('description')]
+      ? [phField('key'), phType, phValEl, phField('description')]
       : [phField('key'), phField('value'), phField('description')];
     wrap.append(h('div', { class: 'bd-row bd-ph' + (isMp ? ' bd-mp' : '') }, ...phCells, h('span', {})));
   };

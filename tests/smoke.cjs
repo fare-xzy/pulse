@@ -191,25 +191,47 @@ console.error = (...a) => { errors.push(a.join(' ')); origErr(...a); };
   check('form-data 输入自动成行', [...d.querySelectorAll('.bd-row:not(.bd-ph) [data-field="key"]')].some((i) => i.value === 'avatar'));
   check('form-data 行有类型下拉(Text/File)', (() => { const sel = d.querySelector('.bd-row:not(.bd-ph) .bd-type'); return sel && [...sel.options].map((o) => o.textContent).join(',') === 'Text,File'; })());
 
-  // 文件参数：空行类型选 File → 自动建文件行；填 key；点选择文件 → 拿到路径
+  // 文件参数：空行类型选 File 原地变（不新增行），选到文件后才提交成参数行
   const phType = d.querySelector('.bd-ph .bd-type');
   check('form-data 空行也有类型下拉', !!phType && [...phType.options].map((o) => o.textContent).join(',') === 'Text,File');
+  const rowsBefore = d.querySelectorAll('.bd-row:not(.bd-ph)').length;
   phType.value = 'file';
   phType.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 20));
-  const afterFile = [...d.querySelectorAll('.bd-row:not(.bd-ph)')];
-  const fileRow = afterFile[afterFile.length - 1];
-  check('选 File 自动建文件参数行', !!fileRow && fileRow.querySelector('.bd-type').value === 'file' && (fileRow.querySelector('.bd-file-btn') || {}).textContent === '选择文件…');
+  check('空行切 File 原地变（不新增行）', d.querySelectorAll('.bd-row:not(.bd-ph)').length === rowsBefore
+    && (d.querySelector('.bd-ph .bd-type') || {}).value === 'file'
+    && (d.querySelector('.bd-ph .bd-file-btn') || {}).textContent === '选择文件…');
+  d.querySelector('.bd-ph .bd-file-btn').click();
+  await new Promise((r) => setTimeout(r, 40));
+  const fileRows = [...d.querySelectorAll('.bd-row:not(.bd-ph)')];
+  const fileRow = fileRows[fileRows.length - 1];
+  check('选到文件后提交为文件参数行（显示文件名）', fileRows.length === rowsBefore + 1
+    && (fileRow.querySelector('.bd-file-btn') || {}).textContent === 'upload.txt'
+    && fileRow.querySelector('.bd-file-btn').title === '/tmp/upload.txt');
+  check('提交后空行恢复 Text', (d.querySelector('.bd-ph .bd-type') || {}).value === 'text' && !d.querySelector('.bd-ph .bd-file-btn'));
   const fk = fileRow.querySelector('[data-field="key"]');
   fk.value = 'file';
   fk.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
-  fileRow.querySelector('.bd-file-btn').click();
-  await new Promise((r) => setTimeout(r, 40));
-  check('文件参数选到文件显示文件名', [...d.querySelectorAll('.bd-file-btn')].some((b) => b.textContent === 'upload.txt' && b.title === '/tmp/upload.txt'));
-  check('文件行有清除按钮', !!d.querySelector('.bd-file-clear'));
+  check('文件行 key 可编辑', [...d.querySelectorAll('.bd-row:not(.bd-ph) [data-field="key"]')].some((i) => i.value === 'file'));
+  // 已有的 Text 行改 File：原地改，key 保留，行数不变
+  const textRowIdx = [...d.querySelectorAll('.bd-row:not(.bd-ph) .bd-type')].findIndex((s2) => s2.value === 'text');
+  const rowCountNow = d.querySelectorAll('.bd-row:not(.bd-ph)').length;
+  const textRow = [...d.querySelectorAll('.bd-row:not(.bd-ph)')][textRowIdx];
+  const textRowKey = textRow.querySelector('[data-field="key"]');
+  textRowKey.value = 'txtrow';
+  textRowKey.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  const tsel = d.querySelectorAll('.bd-row:not(.bd-ph) .bd-type')[textRowIdx];
+  tsel.value = 'file';
+  tsel.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 20));
+  const converted = [...d.querySelectorAll('.bd-row:not(.bd-ph)')][textRowIdx];
+  check('Text 行改 File 原地改（key 保留、行数不变）', d.querySelectorAll('.bd-row:not(.bd-ph)').length === rowCountNow
+    && converted.querySelector('.bd-type').value === 'file'
+    && converted.querySelector('[data-field="key"]').value === 'txtrow'
+    && !!converted.querySelector('.bd-file-btn'));
   d.querySelector('.bd-file-clear').click();
   await new Promise((r) => setTimeout(r, 20));
-  check('清除文件后回到「选择文件…」', [...d.querySelectorAll('.bd-file-btn')].some((b) => b.textContent === '选择文件…'));
+  check('清除文件后回到「选择文件…」', [...d.querySelectorAll('.bd-row:not(.bd-ph) .bd-file-btn')].some((b) => b.textContent === '选择文件…'));
 
   // x-www-form-urlencoded：3 列表头
   pickMode('x-www-form-urlencoded');
