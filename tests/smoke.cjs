@@ -702,6 +702,82 @@ pm.test('返回 hello', () => pm.expect(pm.response.json().hello).to.equal('worl
   if (caretClosed) caretClosed.click();
   await new Promise((r) => setTimeout(r, 20));
 
+  // ---- 标签页右键菜单（关闭 / 批量关闭）+ 鼠标中键关闭 ----
+  const mClick = (el, type, button = 0) => el.dispatchEvent(new dom.window.MouseEvent(type, { bubbles: true, cancelable: true, button, clientX: 120, clientY: 70 }));
+  const closeAllTabs = async () => {
+    while (d.querySelectorAll('.tab').length) {
+      mClick(d.querySelector('.tab'), 'mousedown', 1);
+      await new Promise((r) => setTimeout(r, 20));
+      const btns = [...d.querySelectorAll('.modal-actions .btn')];
+      if (btns.length) {
+        const skip = btns.find((b) => b.textContent === '不保存' || b.textContent === '不保存，直接关');
+        if (skip) skip.click();
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    }
+  };
+  const addTab = async () => { d.querySelector('.tab-add').click(); await new Promise((r) => setTimeout(r, 20)); };
+  await closeAllTabs();
+  check('先清空全部标签页', d.querySelectorAll('.tab').length === 0);
+
+  await addTab(); await addTab(); await addTab();
+  check('新建 3 个标签页', d.querySelectorAll('.tab').length === 3);
+  mClick(d.querySelectorAll('.tab')[1], 'contextmenu');
+  await new Promise((r) => setTimeout(r, 20));
+  check('标签右键菜单：关闭标签页 / 批量关闭(带 ›)', [...d.querySelectorAll('.ctx-menu .ctx-item')].map((b) => b.textContent.replace(/\s+/g, '')).join('|') === '关闭标签页|批量关闭›');
+  [...d.querySelectorAll('.ctx-menu .ctx-item')].find((b) => b.textContent.includes('批量关闭')).click();
+  await new Promise((r) => setTimeout(r, 20));
+  check('批量关闭子菜单 4 项（全可用）', [...d.querySelectorAll('.ctx-sub .ctx-item')].map((b) => b.textContent).join('|') === '关闭其他标签页|关闭左侧标签页|关闭右侧标签页|关闭全部标签页'
+    && ![...d.querySelectorAll('.ctx-sub .ctx-item')].some((b) => b.classList.contains('disabled')));
+  [...d.querySelectorAll('.ctx-sub .ctx-item')].find((b) => b.textContent === '关闭右侧标签页').click();
+  await new Promise((r) => setTimeout(r, 30));
+  check('关闭右侧标签页 → 剩 2 个且菜单关掉', d.querySelectorAll('.tab').length === 2 && !d.querySelector('.ctx-menu'));
+
+  mClick(d.querySelectorAll('.tab')[0], 'contextmenu');
+  await new Promise((r) => setTimeout(r, 20));
+  [...d.querySelectorAll('.ctx-menu .ctx-item')].find((b) => b.textContent.includes('批量关闭')).click();
+  await new Promise((r) => setTimeout(r, 20));
+  [...d.querySelectorAll('.ctx-sub .ctx-item')].find((b) => b.textContent === '关闭其他标签页').click();
+  await new Promise((r) => setTimeout(r, 30));
+  check('关闭其他标签页 → 剩 1 个', d.querySelectorAll('.tab').length === 1);
+
+  mClick(d.querySelector('.tab'), 'contextmenu');
+  await new Promise((r) => setTimeout(r, 20));
+  [...d.querySelectorAll('.ctx-menu .ctx-item')].find((b) => b.textContent.includes('批量关闭')).click();
+  await new Promise((r) => setTimeout(r, 20));
+  check('只剩 1 个时 其他/左侧/右侧 禁用、全部可用', [...d.querySelectorAll('.ctx-sub .ctx-item')].slice(0, 3).every((b) => b.classList.contains('disabled'))
+    && ![...d.querySelectorAll('.ctx-sub .ctx-item')][3].classList.contains('disabled'));
+  [...d.querySelectorAll('.ctx-sub .ctx-item')].find((b) => b.textContent === '关闭全部标签页').click();
+  await new Promise((r) => setTimeout(r, 30));
+  check('关闭全部标签页 → 0 个', d.querySelectorAll('.tab').length === 0);
+
+  await addTab(); await addTab();
+  mClick(d.querySelectorAll('.tab')[0], 'mousedown', 1);
+  await new Promise((r) => setTimeout(r, 30));
+  check('鼠标中键关闭标签页', d.querySelectorAll('.tab').length === 1);
+
+  mClick(d.querySelector('.tab'), 'contextmenu');
+  await new Promise((r) => setTimeout(r, 20));
+  [...d.querySelectorAll('.ctx-menu .ctx-item')].find((b) => b.textContent === '关闭标签页').click();
+  await new Promise((r) => setTimeout(r, 30));
+  check('右键「关闭标签页」→ 0 个', d.querySelectorAll('.tab').length === 0);
+
+  await addTab();
+  const dirtyUrl = d.querySelector('.url-input');
+  dirtyUrl.value = 'https://example.com/dirty';
+  dirtyUrl.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 20));
+  mClick(d.querySelector('.tab'), 'contextmenu');
+  await new Promise((r) => setTimeout(r, 20));
+  [...d.querySelectorAll('.ctx-menu .ctx-item')].find((b) => b.textContent.includes('批量关闭')).click();
+  await new Promise((r) => setTimeout(r, 20));
+  [...d.querySelectorAll('.ctx-sub .ctx-item')].find((b) => b.textContent === '关闭全部标签页').click();
+  await new Promise((r) => setTimeout(r, 20));
+  check('批量关闭碰到未保存 → 弹确认三选项', [...d.querySelectorAll('.modal-actions .btn')].map((b) => b.textContent).join(',') === '取消,不保存，直接关,保存并关闭');
+  [...d.querySelectorAll('.modal-actions .btn')].find((b) => b.textContent === '不保存，直接关').click();
+  await new Promise((r) => setTimeout(r, 30));
+  check('选「不保存，直接关」→ 全部关掉', d.querySelectorAll('.tab').length === 0);
+
   check('toast-root 无残留报错', errors.length === 0);
   if (errors.length) console.log('ERRORS:', errors);
   console.log(failCount ? `FAILED ${failCount}` : 'ALL DONE');

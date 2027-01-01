@@ -41,6 +41,7 @@ const state = {
   histQuery: '',
   theme: 'auto',
   ctxMenu: null,
+  ctxSubMenu: null,
 };
 
 // ---------------------------------------------------------------- 图标 & 主题
@@ -797,23 +798,56 @@ function openMockModal() {
 // ---------------------------------------------------------------- 右键菜单 & 导出
 
 function closeContextMenu() {
+  if (state.ctxSubMenu && state.ctxSubMenu.parentNode) state.ctxSubMenu.remove();
+  state.ctxSubMenu = null;
   if (state.ctxMenu && state.ctxMenu.parentNode) state.ctxMenu.remove();
   state.ctxMenu = null;
+}
+
+function openSubMenu(anchorEl, items) {
+  if (state.ctxSubMenu && state.ctxSubMenu.parentNode) state.ctxSubMenu.remove();
+  const sub = buildCtxMenu(items, true);
+  document.body.append(sub);
+  const r = anchorEl.getBoundingClientRect();
+  const rect = sub.getBoundingClientRect();
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 800;
+  let x = r.right + 2;
+  if (x + rect.width > vw - 8) x = Math.max(4, r.left - rect.width - 2);
+  const y = Math.max(4, Math.min(r.top - 4, vh - rect.height - 8));
+  sub.style.left = x + 'px';
+  sub.style.top = y + 'px';
+  state.ctxSubMenu = sub;
+}
+
+function buildCtxMenu(items, isSub) {
+  const menu = h('div', { class: 'ctx-menu' + (isSub ? ' ctx-sub' : ''), onclick: (e) => e.stopPropagation() });
+  for (const it of items) {
+    if (!it) continue;
+    if (it.sep) { menu.append(h('div', { class: 'ctx-sep' })); continue; }
+    if (it.submenu) {
+      const btn = h('button', { class: 'ctx-item has-sub' }, it.label, h('span', { class: 'ctx-sub-arrow' }, '›'));
+      btn.addEventListener('click', (e) => { e.stopPropagation(); openSubMenu(btn, it.submenu); });
+      menu.append(btn);
+      continue;
+    }
+    if (it.disabled) {
+      menu.append(h('button', { class: 'ctx-item disabled' }, it.label));
+      continue;
+    }
+    menu.append(h('button', {
+      class: 'ctx-item' + (it.danger ? ' danger' : ''),
+      onclick: () => { closeContextMenu(); if (it.onclick) it.onclick(); },
+    }, it.label));
+  }
+  return menu;
 }
 
 function openContextMenu(ev, items) {
   if (ev && ev.preventDefault) ev.preventDefault();
   if (ev && ev.stopPropagation) ev.stopPropagation();
   closeContextMenu();
-  const menu = h('div', { class: 'ctx-menu', onclick: (e) => e.stopPropagation() });
-  for (const it of items) {
-    if (!it) continue;
-    if (it.sep) { menu.append(h('div', { class: 'ctx-sep' })); continue; }
-    menu.append(h('button', {
-      class: 'ctx-item' + (it.danger ? ' danger' : ''),
-      onclick: () => { closeContextMenu(); if (it.onclick) it.onclick(); },
-    }, it.label));
-  }
+  const menu = buildCtxMenu(items, false);
   document.body.append(menu);
   const rect = menu.getBoundingClientRect();
   const vw = window.innerWidth || 1280;
@@ -824,7 +858,9 @@ function openContextMenu(ev, items) {
   menu.style.top = y + 'px';
   state.ctxMenu = menu;
   const onDown = (e2) => {
-    if (state.ctxMenu && !state.ctxMenu.contains(e2.target)) {
+    const inMain = state.ctxMenu && state.ctxMenu.contains(e2.target);
+    const inSub = state.ctxSubMenu && state.ctxSubMenu.contains(e2.target);
+    if (!inMain && !inSub) {
       closeContextMenu();
       document.removeEventListener('mousedown', onDown, true);
     }
@@ -1112,6 +1148,58 @@ function saveAllDirtyTabs() {
   return { saved, unsavedNew };
 }
 
+function closeTabsWithConfirm(tabs) {
+  const list = tabs.filter(Boolean);
+  if (!list.length) return;
+  const dirty = list.filter((t) => isTabDirty(t));
+  if (!dirty.length) { list.forEach((t) => doCloseTab(t.id)); return; }
+  const unsavedNew = dirty.filter((t) => !(t.requestId && t.collectionId)).length;
+  const content = h('div', { class: 'form-col' },
+    h('div', {}, `要关闭的标签页里有 ${dirty.length} 个未保存的修改，怎么处理？`),
+    unsavedNew ? h('div', { class: 'hint' }, `其中 ${unsavedNew} 个新请求还没保存到集合，不保存会丢失。`) : null,
+    h('div', { class: 'modal-actions' },
+      h('button', { class: 'btn', onclick: closeModal }, '取消'),
+      h('button', { class: 'btn', onclick: () => { closeModal(); list.forEach((t) => doCloseTab(t.id)); } }, '不保存，直接关'),
+      h('button', { class: 'btn btn-primary', onclick: () => {
+        closeModal();
+        for (const t of list) {
+          if (isTabDirty(t) && t.requestId && t.collectionId) {
+            const col = db.collections.find((c) => c.id === t.collectionId);
+            const req = col && findRequest(col.items, t.requestId);
+            if (req) { Object.assign(req, recipeOf(t.draft)); req.id = t.requestId; }
+          }
+          doCloseTab(t.id);
+        }
+        scheduleSave();
+        renderSidebar();
+        renderTabs();
+        renderWorkspace();
+      } }, '保存并关闭'),
+    ),
+  );
+  openModal('关闭多个标签页', content);
+}
+
+function openTabMenu(ev, tab) {
+  const idx = state.tabs.findIndex((t) => t.id === tab.id);
+  if (idx < 0) return;
+  const others = state.tabs.filter((t) => t.id !== tab.id);
+  const left = state.tabs.slice(0, idx);
+  const right = state.tabs.slice(idx + 1);
+  openContextMenu(ev, [
+    { label: '关闭标签页', onclick: () => closeTab(tab.id) },
+    {
+      label: '批量关闭',
+      submenu: [
+        { label: '关闭其他标签页', disabled: !others.length, onclick: () => closeTabsWithConfirm(others) },
+        { label: '关闭左侧标签页', disabled: !left.length, onclick: () => closeTabsWithConfirm(left) },
+        { label: '关闭右侧标签页', disabled: !right.length, onclick: () => closeTabsWithConfirm(right) },
+        { label: '关闭全部标签页', onclick: () => closeTabsWithConfirm(state.tabs.slice()) },
+      ],
+    },
+  ]);
+}
+
 function promptSaveBeforeClose(tab) {
   const title = tab.draft.name && tab.draft.name !== '未命名请求' ? tab.draft.name : (tab.draft.url || '新请求');
   const canDirectSave = !!(tab.requestId && tab.collectionId);
@@ -1185,7 +1273,13 @@ function renderTabs() {
       const col = db.collections.find((c) => c.id === tab.collectionId);
       if (!col) continue;
       els.tabsBar.append(
-        h('div', { class: 'tab tab-col' + (active ? ' active' : ''), onclick: () => activateTab(tab.id), title: '集合 · ' + col.name },
+        h('div', {
+          class: 'tab tab-col' + (active ? ' active' : ''),
+          onclick: () => activateTab(tab.id),
+          title: '集合 · ' + col.name,
+          onmousedown: (e) => { if (e.button === 1) { e.preventDefault(); closeTab(tab.id); } },
+          oncontextmenu: (e) => openTabMenu(e, tab),
+        },
           h('span', { class: 'tab-ico' }, icon('collectionSmall')),
           h('span', { class: 'tab-name' }, col.name),
           h('span', { class: 'tab-dirty' }, ''),
@@ -1195,7 +1289,13 @@ function renderTabs() {
       continue;
     }
     els.tabsBar.append(
-      h('div', { class: 'tab' + (active ? ' active' : ''), onclick: () => activateTab(tab.id), title: tab.draft.url || '' },
+      h('div', {
+        class: 'tab' + (active ? ' active' : ''),
+        onclick: () => activateTab(tab.id),
+        title: tab.draft.url || '',
+        onmousedown: (e) => { if (e.button === 1) { e.preventDefault(); closeTab(tab.id); } },
+        oncontextmenu: (e) => openTabMenu(e, tab),
+      },
         methodBadge(tab.draft.method),
         h('span', { class: 'tab-name' }, tab.draft.name && tab.draft.name !== '未命名请求' ? tab.draft.name : (tab.draft.url || '新请求')),
         h('span', { class: 'tab-dirty' }, isTabDirty(tab) ? '●' : ''),

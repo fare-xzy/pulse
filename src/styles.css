@@ -872,3 +872,9 @@ html[data-theme="dark"] .tab:hover { background: rgba(148, 163, 184, 0.12); }
 .tab-name { max-width: 168px; }
 .tab-dirty { font-size: 10px; line-height: 1; }
 .tab-add { width: 30px; height: 30px; margin-bottom: 3px; font-size: 17px; border-radius: 8px; }
+
+/* 右键菜单：子菜单 / 禁用项 */
+.ctx-item.has-sub { display: flex; align-items: center; justify-content: space-between; gap: 14px; width: 100%; }
+.ctx-sub-arrow { color: var(--dim); font-size: 12px; }
+.ctx-item.disabled { opacity: 0.42; cursor: default; }
+.ctx-item.disabled:hover { background: transparent; color: var(--text-2); }
