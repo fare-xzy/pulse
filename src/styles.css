@@ -701,3 +701,11 @@ mark { background: #ffe58f; color: #111; border-radius: 2px; padding: 0 1px; }
 .ctx-item.danger { color: var(--red); }
 .ctx-item.danger:hover { background: var(--red-soft); }
 .ctx-sep { height: 1px; background: var(--line-soft); margin: 4px 6px; }
+
+/* 侧栏树图标（集合 / 文件夹） */
+.tree-ico { display: inline-grid; place-items: center; flex: 0 0 auto; }
+.tree-ico .ico svg { display: block; }
+.col-ico { color: var(--accent); }
+.folder-ico { color: var(--blue); }
+.col-head .col-ico, .folder-head .folder-ico { margin-right: 1px; }
+.rail-btn .ico svg { width: 19px; height: 19px; }

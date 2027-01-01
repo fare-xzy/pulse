@@ -47,7 +47,9 @@ const state = {
 
 const ICONS = {
   pulse: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none"><path d="M2 13h4l2.2-6 3.4 11 2.8-8 1.8 3H22" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  collections: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h6l2 2h8v10H4z"/></svg>',
+  collections: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2.2 2.2h7.3A2.5 2.5 0 0 1 21 9.7v7.8A2.5 2.5 0 0 1 18.5 20h-13A2.5 2.5 0 0 1 3 17.5z"/><path d="M3 10.5h18"/></svg>',
+  collectionSmall: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="14" height="13" rx="2.5"/><path d="M7 4h11a2.5 2.5 0 0 1 2.5 2.5V17"/></svg>',
+  folderSmall: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H9l2.2 2.2h7.3A2.5 2.5 0 0 1 21 9.7v7.8A2.5 2.5 0 0 1 18.5 20h-13A2.5 2.5 0 0 1 3 17.5z"/></svg>',
   history: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
   braces: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4c-2 0-2 2-2 4s0 3-2 4c2 1 2 2 2 4s0 4 2 4M15 4c2 0 2 2 2 4s0 3 2 4c-2 1-2 2-2 4s0 4-2 4"/></svg>',
   server: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="6" rx="2"/><rect x="3.5" y="13.5" width="17" height="6" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>',
@@ -322,6 +324,7 @@ function renderCollections(root) {
     const open = state.expanded.has(col.id);
     const colHead = h('div', { class: 'col-head', onclick: () => { open ? state.expanded.delete(col.id) : state.expanded.add(col.id); renderSidebar(); } },
       h('span', { class: 'caret' }, open ? '▾' : '▸'),
+      h('span', { class: 'tree-ico col-ico', title: '集合' }, icon('collectionSmall')),
       h('span', { class: 'col-name' }, col.name),
       h('span', { class: 'col-count' }, String(countRequests(col.items))),
       h('button', { class: 'icon-btn', title: '集合设置（名称 / 描述 / 集合级脚本）', onclick: (e) => { e.stopPropagation(); openCollectionSettingsModal(col); } }, '⚙'),
@@ -410,6 +413,7 @@ function renderItemList(root, col, items, depth) {
         onclick: () => { open ? state.expanded.delete(it.id) : state.expanded.add(it.id); renderSidebar(); },
       },
         h('span', { class: 'caret' }, open ? '▾' : '▸'),
+        h('span', { class: 'tree-ico folder-ico', title: '文件夹' }, icon('folderSmall')),
         h('span', { class: 'col-name' }, it.name || '文件夹'),
         h('span', { class: 'col-count' }, String(countRequests(it.items))),
         h('button', { class: 'icon-btn', title: '删除文件夹', onclick: (e) => { e.stopPropagation(); confirmDeleteItem(col, it); } }, '✕'),
