@@ -709,3 +709,10 @@ mark { background: #ffe58f; color: #111; border-radius: 2px; padding: 0 1px; }
 .folder-ico { color: var(--blue); }
 .col-head .col-ico, .folder-head .folder-ico { margin-right: 1px; }
 .rail-btn .ico svg { width: 19px; height: 19px; }
+
+/* 发送按钮（split：发送 + ▾ 更多） */
+.send-split { display: inline-flex; align-items: stretch; }
+.send-split .send-btn { border-radius: var(--radius) 0 0 var(--radius); padding-right: 10px; }
+.send-caret { width: 30px; border-radius: 0 var(--radius) var(--radius) 0; border: none; border-left: 1px solid rgba(255, 255, 255, 0.28); background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #04120e; display: grid; place-items: center; font-size: 11px; cursor: pointer; box-shadow: 0 8px 18px -10px rgba(15, 174, 134, 0.55); }
+.send-caret:hover { filter: brightness(1.06); }
+.send-caret:disabled { opacity: 0.6; cursor: default; }

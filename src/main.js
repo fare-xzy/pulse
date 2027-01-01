@@ -993,6 +993,13 @@ function activateTab(id) {
 }
 
 function closeTab(id) {
+  const tab = state.tabs.find((t) => t.id === id);
+  if (!tab) return;
+  if (isTabDirty(tab)) { promptSaveBeforeClose(tab); return; }
+  doCloseTab(id);
+}
+
+function doCloseTab(id) {
   const idx = state.tabs.findIndex((t) => t.id === id);
   if (idx < 0) return;
   state.tabs.splice(idx, 1);
@@ -1004,6 +1011,123 @@ function closeTab(id) {
   renderWorkspace();
 }
 
+/** 标签页有没有未保存的修改：已挂集合的跟存盘版本比，新请求跟空白草稿比 */
+function isTabDirty(tab) {
+  const snap = JSON.stringify(recipeOf(tab.draft));
+  if (tab.requestId && tab.collectionId) {
+    const col = db.collections.find((c) => c.id === tab.collectionId);
+    const req = col && findRequest(col.items, tab.requestId);
+    if (!req) return true;
+    return JSON.stringify(recipeOf(req)) !== snap;
+  }
+  return JSON.stringify(recipeOf(newRequest())) !== snap;
+}
+
+function updateTabDots() {
+  const nodes = els.tabsBar.querySelectorAll('.tab');
+  state.tabs.forEach((tab, idx) => {
+    const node = nodes[idx];
+    if (!node) return;
+    const dot = node.querySelector('.tab-dirty');
+    if (dot) dot.textContent = isTabDirty(tab) ? '●' : '';
+  });
+}
+
+function anyDirtyTabs() {
+  return state.tabs.some((t) => isTabDirty(t));
+}
+
+/** 保存所有「已挂集合」的脏标签页，返回统计 */
+function saveAllDirtyTabs() {
+  let saved = 0;
+  let unsavedNew = 0;
+  for (const tab of state.tabs) {
+    if (!isTabDirty(tab)) continue;
+    if (tab.requestId && tab.collectionId) {
+      const col = db.collections.find((c) => c.id === tab.collectionId);
+      const req = col && findRequest(col.items, tab.requestId);
+      if (req) {
+        Object.assign(req, recipeOf(tab.draft));
+        req.id = tab.requestId;
+        saved += 1;
+        continue;
+      }
+    }
+    unsavedNew += 1;
+  }
+  if (saved) {
+    scheduleSave();
+    renderSidebar();
+    renderTabs();
+  }
+  return { saved, unsavedNew };
+}
+
+function promptSaveBeforeClose(tab) {
+  const title = tab.draft.name && tab.draft.name !== '未命名请求' ? tab.draft.name : (tab.draft.url || '新请求');
+  const canDirectSave = !!(tab.requestId && tab.collectionId);
+  const content = h('div', { class: 'form-col' },
+    h('div', {}, '这个请求有未保存的修改，关闭前要保存吗？'),
+    h('div', { class: 'hint' }, title),
+    h('div', { class: 'modal-actions' },
+      h('button', { class: 'btn', onclick: closeModal }, '取消'),
+      h('button', { class: 'btn', onclick: () => { closeModal(); doCloseTab(tab.id); } }, '不保存'),
+      h('button', { class: 'btn btn-primary', onclick: () => {
+        closeModal();
+        if (canDirectSave) {
+          saveCurrent(tab);
+          doCloseTab(tab.id);
+        } else {
+          openSaveModal(tab, () => doCloseTab(tab.id));
+        }
+      } }, '保存并关闭'),
+    ),
+  );
+  openModal('未保存的修改', content);
+}
+
+function destroyMainWindow() {
+  try {
+    const win = window.__TAURI__ && window.__TAURI__.window && window.__TAURI__.window.getCurrentWindow();
+    if (!win) return;
+    if (win.destroy) { win.destroy(); return; }
+    if (win.close) win.close();
+  } catch (e) { /* 关窗失败就不管了 */ }
+}
+
+function promptQuit() {
+  const dirty = state.tabs.filter((t) => isTabDirty(t));
+  const unsavedNew = dirty.filter((t) => !(t.requestId && t.collectionId)).length;
+  const content = h('div', { class: 'form-col' },
+    h('div', {}, `有 ${dirty.length} 个请求有未保存的修改，退出前要保存吗？`),
+    unsavedNew ? h('div', { class: 'hint' }, `其中 ${unsavedNew} 个新请求还没保存到集合，直接退出会丢失。`) : null,
+    h('div', { class: 'modal-actions' },
+      h('button', { class: 'btn', onclick: closeModal }, '取消'),
+      h('button', { class: 'btn', onclick: () => { closeModal(); destroyMainWindow(); } }, '不保存退出'),
+      h('button', { class: 'btn btn-primary', onclick: () => {
+        closeModal();
+        const res = saveAllDirtyTabs();
+        if (res.unsavedNew) toast(`已保存 ${res.saved} 个；${res.unsavedNew} 个新请求没有集合可保存`, 'err');
+        destroyMainWindow();
+      } }, '保存并退出'),
+    ),
+  );
+  openModal('退出 Pulse', content);
+}
+
+/** 关窗（退出应用）前：有未保存修改就拦下来问 */
+function wireCloseRequest() {
+  try {
+    const win = window.__TAURI__ && window.__TAURI__.window && window.__TAURI__.window.getCurrentWindow && window.__TAURI__.window.getCurrentWindow();
+    if (!win || !win.onCloseRequested) return;
+    win.onCloseRequested((event) => {
+      if (!anyDirtyTabs()) return;
+      if (event && event.preventDefault) event.preventDefault();
+      promptQuit();
+    });
+  } catch (e) { /* 老版本 / 测试环境没有该 API 就只靠标签页关闭提示 */ }
+}
+
 function renderTabs() {
   els.tabsBar.innerHTML = '';
   for (const tab of state.tabs) {
@@ -1012,7 +1136,7 @@ function renderTabs() {
       h('div', { class: 'tab' + (active ? ' active' : ''), onclick: () => activateTab(tab.id), title: tab.draft.url || '' },
         methodBadge(tab.draft.method),
         h('span', { class: 'tab-name' }, tab.draft.name && tab.draft.name !== '未命名请求' ? tab.draft.name : (tab.draft.url || '新请求')),
-        h('span', { class: 'tab-dirty' }, tab.requestId ? '' : '●'),
+        h('span', { class: 'tab-dirty' }, isTabDirty(tab) ? '●' : ''),
         h('button', { class: 'icon-btn tab-close', onclick: (e) => { e.stopPropagation(); closeTab(tab.id); } }, '✕'),
       ),
     );
@@ -1038,6 +1162,24 @@ function renderWorkspace() {
     h('div', { class: 'req-pane', id: 'req-pane' }, renderReqPaneContent(tab)),
     h('div', { class: 'resp-pane', id: 'resp-pane' }, renderResponse(tab)),
   );
+}
+
+/** 发送按钮（带 ▾ 菜单：发送 / 发送并保存返回值） */
+function makeSendButton(tab) {
+  const sendBtn = h('button', { class: 'btn btn-primary send-btn', title: '发送 (⌘/Ctrl + Enter)', onclick: () => sendActive() },
+    tab.sending ? '发送中…' : '发送',
+    tab.sending ? null : h('kbd', {}, '⌘↵'),
+  );
+  if (tab.sending) sendBtn.disabled = true;
+  const caretBtn = h('button', { class: 'send-caret', title: '更多发送选项（发送并保存返回值）', disabled: !!tab.sending, onclick: (e) => {
+    e.stopPropagation();
+    const rect = caretBtn.getBoundingClientRect();
+    openContextMenu({ preventDefault() {}, stopPropagation() {}, clientX: rect.left, clientY: rect.bottom + 4 }, [
+      { label: '发送并保存返回值', onclick: () => sendActive({ saveExample: true }) },
+      { label: '发送（不保存）', onclick: () => sendActive() },
+    ]);
+  } }, '▾');
+  return h('div', { class: 'send-split' }, sendBtn, caretBtn);
 }
 
 function renderRequestBar(tab) {
@@ -1068,19 +1210,10 @@ function renderRequestBar(tab) {
     if (e.key === 'Enter') { e.preventDefault(); sendActive(); }
   });
 
-  const sendBtn = h('button', { class: 'btn btn-primary send-btn', onclick: sendActive, title: '发送 (⌘/Ctrl + Enter)' },
-    tab.sending ? '发送中…' : '发送',
-    tab.sending ? null : h('kbd', {}, '⌘↵'),
-  );
-  if (tab.sending) sendBtn.disabled = true;
-
-  const saveBtn = h('button', { class: 'btn save-btn', onclick: saveCurrent, title: '保存到集合 (⌘/Ctrl + S)' }, tab.requestId ? '保存' : '保存到集合');
-
   return h('div', { class: 'request-bar' },
     methodSel,
     h('div', { class: 'url-box' }, urlInput),
-    saveBtn,
-    sendBtn,
+    makeSendButton(tab),
     h('button', { class: 'btn btn-ghost code-btn', title: '生成代码 (cURL / JS / Python / Java / Go)', onclick: () => openCodeModal(tab) }, '代码'),
   );
 }
@@ -1114,6 +1247,7 @@ function refreshSubtabs(tab) {
     pane.innerHTML = '';
     pane.append(renderReqPaneContent(tab));
   }
+  updateTabDots();
 }
 
 function renderReqPaneContent(tab) {
@@ -1883,7 +2017,7 @@ function renderScriptsPane(tab) {
 
 // ---------------------------------------------------------------- 发送
 
-async function sendActive() {
+async function sendActive(opts = {}) {
   const tab = activeTab();
   if (!tab || tab.sending) return;
   const d = tab.draft;
@@ -1891,8 +2025,8 @@ async function sendActive() {
 
   tab.sending = true;
   tab.clearError = null;
-  const sendBtn = els.workspace.querySelector('.send-btn');
-  if (sendBtn) { sendBtn.disabled = true; sendBtn.textContent = '发送中…'; }
+  const split0 = els.workspace.querySelector('.send-split');
+  if (split0) split0.replaceWith(makeSendButton(tab));
   const pane = document.getElementById('resp-pane');
   if (pane) { pane.innerHTML = ''; pane.append(h('div', { class: 'resp-wait' }, '⏳ 请求发送中…')); }
 
@@ -1936,11 +2070,40 @@ async function sendActive() {
   // 脚本可能改了环境/集合变量 → 刷新下拉与环境弹窗数据
   renderEnvSelect();
   if (state.activeTabId === tab.id) {
-    const btn = els.workspace.querySelector('.send-btn');
-    if (btn) { btn.disabled = false; btn.textContent = '发送'; }
+    const split1 = els.workspace.querySelector('.send-split');
+    if (split1) split1.replaceWith(makeSendButton(tab));
     refreshResponse(tab);
   }
   renderSidebar();
+
+  // 发送并保存返回值 → 把这次响应存成示例（有集合就顺手保存请求）
+  if (opts && opts.saveExample && tab.response) {
+    if (!Array.isArray(tab.draft.examples)) tab.draft.examples = [];
+    const r0 = tab.response;
+    tab.draft.examples.push({
+      name: `示例 ${tab.draft.examples.length + 1}`,
+      status: r0.status,
+      headers: (r0.headers || []).filter(([k]) => /^content-type$/i.test(k)),
+      body: r0.bodyText || '',
+    });
+    let savedToCol = false;
+    if (tab.requestId && tab.collectionId) {
+      const col = db.collections.find((c) => c.id === tab.collectionId);
+      const req = col && findRequest(col.items, tab.requestId);
+      if (req) {
+        Object.assign(req, recipeOf(tab.draft));
+        req.id = tab.requestId;
+        savedToCol = true;
+        scheduleSave();
+        renderSidebar();
+      }
+    }
+    if (state.activeTabId === tab.id) refreshResponse(tab);
+    updateTabDots();
+    toast(savedToCol
+      ? `已保存返回值（示例 ${tab.draft.examples.length}）并保存请求`
+      : `已保存返回值（示例 ${tab.draft.examples.length}）；请求还没保存到集合（⌘S 保存）`);
+  }
 }
 
 function refreshResponse(tab) {
@@ -2205,8 +2368,8 @@ function renderRespCookies(cookies) {
 
 // ---------------------------------------------------------------- 保存到集合
 
-function saveCurrent() {
-  const tab = activeTab();
+function saveCurrent(tabArg) {
+  const tab = tabArg || activeTab();
   if (!tab) return;
   if (tab.requestId && tab.collectionId) {
     const col = db.collections.find((c) => c.id === tab.collectionId);
@@ -2217,6 +2380,7 @@ function saveCurrent() {
       scheduleSave();
       renderSidebar();
       renderTabs();
+      updateTabDots();
       toast('已保存');
       return;
     }
@@ -2224,7 +2388,7 @@ function saveCurrent() {
   openSaveModal(tab);
 }
 
-function openSaveModal(tab) {
+function openSaveModal(tab, onSaved) {
   const content = h('div', { class: 'form-col' });
   const nameInput = h('input', { class: 'text-input', placeholder: '请求名称（如：获取用户列表）' });
   nameInput.value = tab.draft.name && tab.draft.name !== '未命名请求' ? tab.draft.name : '';
@@ -2266,6 +2430,7 @@ function openSaveModal(tab) {
     renderWorkspace();
     closeModal();
     toast('已保存到集合「' + col.name + '」');
+    if (onSaved) onSaved();
   };
 
   content.append(
@@ -3309,6 +3474,7 @@ async function init() {
   renderAll();
   if (!state.tabs.length) newTab();
   document.addEventListener('keydown', onGlobalKey);
+  wireCloseRequest();
   window.addEventListener('error', (e) => console.error('[pulse] 运行时错误', e.message));
   if (monitorTimer) clearInterval(monitorTimer);
   monitorTimer = setInterval(monitorTick, 20000);

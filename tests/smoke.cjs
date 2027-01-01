@@ -108,7 +108,7 @@ console.error = (...a) => { errors.push(a.join(' ')); origErr(...a); };
 
   // 保存到集合
   const activeTab = d.querySelector('.tab');
-  d.querySelector('.save-btn').click();
+  d.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true }));
   await new Promise((r) => setTimeout(r, 60));
   const nameInput = d.querySelector('.modal-card .text-input');
   nameInput.value = '用户列表';
@@ -551,6 +551,50 @@ pm.test('返回 hello', () => pm.expect(pm.response.json().hello).to.equal('worl
         && j.variable.some((v) => v.key === 'host') && j.event.some((e) => e.listen === 'prerequest');
     })());
   }
+
+  // ---- 无保存按钮 + ⌘S / 关标签页提示 / 发送并保存返回值 ----
+  check('请求条去掉保存按钮，发送改成 split（主按钮 + ▾）', !d.querySelector('.save-btn')
+    && !!d.querySelector('.send-split') && !!d.querySelector('.send-caret'));
+
+  d.querySelector('.req-item').click();
+  await new Promise((r) => setTimeout(r, 30));
+  const openReqName = d.querySelector('.tab.active .tab-name').textContent;
+  check('打开的集合请求初始不显脏点', (d.querySelector('.tab.active .tab-dirty') || {}).textContent === '');
+  const urlIn = d.querySelector('.url-input');
+  urlIn.value = urlIn.value + '&zz=1';
+  urlIn.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 20));
+  check('改 URL 后标签页显脏点', (d.querySelector('.tab.active .tab-dirty') || {}).textContent === '●');
+  d.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true }));
+  await new Promise((r) => setTimeout(r, 30));
+  check('⌘S 保存后脏点消失', (d.querySelector('.tab.active .tab-dirty') || {}).textContent === '');
+
+  // 关有改动的标签页 → 弹保存提示
+  const urlIn2 = d.querySelector('.url-input');
+  urlIn2.value = urlIn2.value + '&zz=2';
+  urlIn2.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 20));
+  const tabsBeforeClose = d.querySelectorAll('.tab').length;
+  d.querySelector('.tab.active .tab-close').click();
+  await new Promise((r) => setTimeout(r, 30));
+  check('关脏标签页弹提示（取消 / 不保存 / 保存并关闭）',
+    [...d.querySelectorAll('.modal-actions .btn')].map((b) => b.textContent).join(',') === '取消,不保存,保存并关闭');
+  [...d.querySelectorAll('.modal-actions .btn')].find((b) => b.textContent === '不保存').click();
+  await new Promise((r) => setTimeout(r, 30));
+  check('选不保存 → 标签页关掉', d.querySelectorAll('.tab').length === tabsBeforeClose - 1);
+
+  // 发送并保存返回值
+  d.querySelector('.req-item').click();
+  await new Promise((r) => setTimeout(r, 30));
+  d.querySelector('.send-caret').click();
+  await new Promise((r) => setTimeout(r, 20));
+  check('发送 ▾ 菜单两项（发送并保存返回值 / 发送）',
+    [...d.querySelectorAll('.ctx-menu .ctx-item')].map((b) => b.textContent).join('|') === '发送并保存返回值|发送（不保存）');
+  [...d.querySelectorAll('.ctx-menu .ctx-item')][0].click();
+  await new Promise((r) => setTimeout(r, 120));
+  const savedReq = storeMod.db.collections.flatMap((c) => c.items || []).flatMap((it) => (it.kind === 'request' ? [it] : (it.items || []))).find((it) => it && it.name === openReqName);
+  check('发送并保存返回值 → 存成示例并写进集合', !!savedReq && Array.isArray(savedReq.examples) && savedReq.examples.length === 1
+    && savedReq.examples[0].status === 200 && typeof savedReq.examples[0].body === 'string');
 
   check('toast-root 无残留报错', errors.length === 0);
   if (errors.length) console.log('ERRORS:', errors);
