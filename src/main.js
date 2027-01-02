@@ -2183,7 +2183,7 @@ function rawMirrorEl() {
 
 const RAW_HL_MAX = 5000000; // 高亮上限放宽到 5MB（Postman 一样大 JSON 也保持高亮），超出才静默降级
 const RAW_WRAP_MAX_LINES = 2000;
-const RAW_WRAP_MAX_CHARS = 500000;
+const RAW_WRAP_MAX_CHARS = 60000; // 超过 6 万字符自动改为不换行：WKWebView 给 18 万字符的长行做自动折行排版非常慢，输入会延迟
 
 /** raw 编辑器：行号 gutter + JSON 高亮 overlay + 换行 / 不换行切换 + Beautify（超大内容自动降级保流畅） */
 function renderRawPane(tab) {
@@ -2247,7 +2247,7 @@ function renderRawPane(tab) {
     gutterIn.innerHTML = out.join('');
   };
 
-  const BIG_HL_DEFER = 60000; // 大文本输入时先不重算高亮（隐藏高亮层用纯文本渲染），停手后再高亮
+  const BIG_HL_DEFER = 60000; // 大文本输入时走轻量路径（只显示纯文本），停手后再做完整高亮/行号
   let hlTimer = 0;
   const paint = (opts) => {
     const typing = !!(opts && opts.typing);
@@ -2256,7 +2256,6 @@ function renderRawPane(tab) {
     const canHl = lang === 'json' && text.length <= RAW_HL_MAX;
     const wrapOk = lines.length <= RAW_WRAP_MAX_LINES && text.length <= RAW_WRAP_MAX_CHARS;
     const useWrap = wrapped && wrapOk;
-    const deferHl = canHl && typing && text.length > BIG_HL_DEFER;
 
     editor.classList.toggle('wrapped', useWrap);
     ta.classList.toggle('wrapped', useWrap);
@@ -2265,20 +2264,23 @@ function renderRawPane(tab) {
       clearTimeout(hlTimer);
       hlTimer = 0;
     }
-    if (deferHl) {
-      // 输入中：关掉高亮覆盖层（textarea 直接显字），停手 200ms 后再做一次完整高亮
+    if (typing && text.length > BIG_HL_DEFER) {
+      // 大文本输入中：只关掉高亮层让 textarea 直接显字；
+      // 不读布局（clientWidth/scrollTop/getComputedStyle 会强制整篇 reflow）、不重写高亮与行号，
+      // 停手 240ms 后再做一次完整排版 + 高亮
       editor.classList.remove('has-hl');
       editor.classList.add('hl-pending');
       hlTimer = setTimeout(() => {
         hlTimer = 0;
         paint();
-      }, 200);
-    } else {
-      editor.classList.remove('hl-pending');
-      editor.classList.toggle('has-hl', canHl);
-      if (canHl) hlCode.innerHTML = highlightJson(text) + '\n';
-      else if (hlCode.innerHTML) hlCode.innerHTML = '';
+      }, 240);
+      return;
     }
+
+    editor.classList.remove('hl-pending');
+    editor.classList.toggle('has-hl', canHl);
+    if (canHl) hlCode.innerHTML = highlightJson(text) + '\n';
+    else if (hlCode.innerHTML) hlCode.innerHTML = '';
 
     syncNumbers(useWrap, lines);
     syncScroll();
