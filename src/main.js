@@ -2349,6 +2349,56 @@ function renderRawPane(tab) {
   ta.addEventListener('input', () => { d.bodyText = ta.value; schedule(true); });
   ta.addEventListener('scroll', syncScroll);
 
+  // 大文本不换行时自己处理 ↑/↓：WKWebView 在十几万字符的单行上用原生方向键移动会把光标甩到行尾并横滚出去，
+  // 这里按「逻辑行 + 字符列」算目标位置，再用 setSelectionRange 放过去，并手动把光标滚进视口。
+  ta.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    if (e.shiftKey || e.metaKey || e.altKey || e.ctrlKey) return;
+    const v = ta.value;
+    if (lang !== 'json' || v.length <= BIG_HL_DEFER) return;
+    e.preventDefault();
+    const lineAt = (off) => {
+      let line = 0;
+      let ls = 0;
+      const end = Math.min(off, v.length);
+      for (let i = 0; i < end; i += 1) {
+        if (v.charCodeAt(i) === 10) {
+          line += 1;
+          ls = i + 1;
+        }
+      }
+      let le = v.indexOf('\n', ls);
+      if (le < 0) le = v.length;
+      return { line, ls, le };
+    };
+    const cur = lineAt(ta.selectionStart || 0);
+    const col = Math.min((ta.selectionStart || 0) - cur.ls, cur.le - cur.ls);
+    let target;
+    if (e.key === 'ArrowUp') {
+      if (cur.line === 0) { target = { line: 0, ls: 0, le: cur.le }; }
+      else { target = lineAt(cur.ls - 1); }
+    } else {
+      if (cur.le >= v.length) { target = { line: cur.line, ls: cur.ls, le: cur.le }; }
+      else { target = lineAt(cur.le + 1); }
+    }
+    const ncol = Math.min(col, target.le - target.ls);
+    const np = target.ls + ncol;
+    ta.setSelectionRange(np, np);
+    // 手动滚动让光标保持可见（竖向按 21px 行高 + 10px 上内边距，横向按等宽字符宽近似）
+    const LH2 = 21;
+    const PAD = 10;
+    const cw2 = 7.6;
+    const viewH = ta.clientHeight || 200;
+    const viewW = ta.clientWidth || 600;
+    const y = PAD + target.line * LH2;
+    if (y < ta.scrollTop) ta.scrollTop = Math.max(0, y - 4);
+    else if (y + LH2 > ta.scrollTop + viewH) ta.scrollTop = y + LH2 - viewH + 4;
+    const x = 12 + ncol * cw2;
+    if (x < ta.scrollLeft + 12) ta.scrollLeft = Math.max(0, x - 20);
+    else if (x > ta.scrollLeft + viewW - 12) ta.scrollLeft = x - viewW + 40;
+    syncScroll();
+  });
+
   const langSel = h('select', { class: 'raw-lang-select', title: 'raw 的内容类型（决定自动带的 Content-Type）' },
     RAW_LANGS.map(([v2, l]) => h('option', { value: v2 }, l)));
   langSel.value = lang;

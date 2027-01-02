@@ -197,14 +197,14 @@ console.error = (...a) => { errors.push(a.join(' ')); origErr(...a); };
 
   // 超大 JSON：实体 textarea 依旧，不换行 + 高亮（大文本高亮走 Rust 后端异步算）
   const bigLines = ['{'];
-  for (let bi = 0; bi < 2500; bi += 1) bigLines.push(`  "k${bi}": "v${bi}",`);
+  for (let bi = 0; bi < 4500; bi += 1) bigLines.push(`  "k${bi}": "v${bi}",`);
   bigLines.push('  "end": 1');
   bigLines.push('}');
   const bigJson = bigLines.join('\n');
   const rawTaBig = d.querySelector('.raw-textarea');
   rawTaBig.value = bigJson;
   rawTaBig.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 60));
+  await new Promise((r) => setTimeout(r, 320));
   check('超大行数自动降级：不换行 + 提示 + 换行按钮禁用（仍是实体 textarea）', !!d.querySelector('.raw-textarea')
     && d.querySelector('.raw-textarea').getAttribute('wrap') === 'off'
     && d.querySelector('.raw-big-hint').textContent.includes('已改为不换行')
@@ -212,6 +212,15 @@ console.error = (...a) => { errors.push(a.join(' ')); origErr(...a); };
     && d.querySelector('.raw-wrap-btn').disabled === true
     && d.querySelector('.raw-wrap-btn').textContent === '换行：不可用');
   check('超大降级后行号仍是全部行（单文本 pre）', d.querySelector('.raw-gutter-in').textContent.trimEnd().split('\n').length === bigJson.split('\n').length);
+  // 大文本不换行时自己处理 ↓：按逻辑行 + 字符列移动，不跳到长行末尾
+  const taMove = d.querySelector('.raw-textarea');
+  const l3Start = bigJson.split('\n').slice(0, 3).join('\n').length + 1;
+  taMove.setSelectionRange(l3Start + 4, l3Start + 4);
+  taMove.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+  const l4Start = bigJson.split('\n').slice(0, 4).join('\n').length + 1;
+  check('大文本 ↓ 按键按逻辑行移动（第 3 行第 4 列 → 第 4 行第 4 列）', taMove.selectionStart === l4Start + 4 && taMove.selectionEnd === l4Start + 4);
+  taMove.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
+  check('大文本 ↑ 按键回到上一行同列', taMove.selectionStart === l3Start + 4);
   // 输入 200KB 单行：输入中先显纯文本（hl-pending），停手后 Rust 高亮回来
   rawTaBig.value = '{"big":"' + 'x'.repeat(200000) + '"}';
   rawTaBig.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
