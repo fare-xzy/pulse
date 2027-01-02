@@ -221,14 +221,14 @@ console.error = (...a) => { errors.push(a.join(' ')); origErr(...a); };
   check('大文本 ↓ 按键按逻辑行移动（第 3 行第 4 列 → 第 4 行第 4 列）', taMove.selectionStart === l4Start + 4 && taMove.selectionEnd === l4Start + 4);
   taMove.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true, cancelable: true }));
   check('大文本 ↑ 按键回到上一行同列', taMove.selectionStart === l3Start + 4);
-  // 输入 200KB 单行：输入中先显纯文本（hl-pending），停手后 Rust 高亮回来
+  check('大文本用行级高亮覆盖层（每行一个 .rl）', d.querySelectorAll('.raw-hl code.line-hl .rl').length === bigJson.split('\n').length
+    && !!d.querySelector('.raw-hl .rl .j-key'));
+  // 输入 200KB 单行：仍是实体 textarea，行级高亮立即增量更新
   rawTaBig.value = '{"big":"' + 'x'.repeat(200000) + '"}';
   rawTaBig.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 40));
-  check('大文本输入中先隐藏高亮层（直接显 textarea 文本，不卡输入）', !!d.querySelector('.raw-editor.hl-pending'));
-  await new Promise((r) => setTimeout(r, 340));
-  check('停手后 200KB 单行仍保持语法高亮（大文本改不换行）', d.querySelector('.raw-editor').classList.contains('has-hl')
-    && !!d.querySelector('.raw-hl .j-key') && !!d.querySelector('.raw-hl .j-str')
+  await new Promise((r) => setTimeout(r, 60));
+  check('停手后 200KB 单行仍保持语法高亮（大文本改不换行，行级覆盖层）', d.querySelector('.raw-editor').classList.contains('has-hl')
+    && !!d.querySelector('.raw-hl .rl .j-key') && !!d.querySelector('.raw-hl .rl .j-str')
     && !d.querySelector('.raw-big-hint').textContent.includes('已关闭语法高亮')
     && d.querySelector('.raw-wrap-btn').disabled === true);
   rawTaBig.value = '{"a":1}';

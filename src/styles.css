@@ -1042,3 +1042,7 @@ html[data-theme="dark"] .tab:hover { background: rgba(148, 163, 184, 0.12); }
 .raw-editor.hl-pending .raw-hl { display: none; }
 .raw-editor.hl-pending .raw-textarea { color: var(--text-2); caret-color: var(--text); }
 
+
+/* 不换行大文本的行级高亮覆盖层：每行一个 div.rl（高度 21px 对齐 textarea 行高） */
+.raw-hl code.line-hl { display: block; }
+.raw-hl .rl { height: 21px; line-height: 21px; white-space: pre; }

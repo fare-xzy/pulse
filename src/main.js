@@ -2260,9 +2260,50 @@ function renderRawPane(tab) {
     gutterIn.innerHTML = out.join('');
   };
 
-  const BIG_HL_DEFER = 60000; // 大文本输入时走轻量路径（只显示纯文本），停手后再做完整高亮/行号
-  let hlTimer = 0;
+  const BIG_HL_DEFER = 60000; // 大文本阈值：首次高亮交给 Rust、不换行，行级增量更新
   let hlSeq = 0;
+  let prevLineCount = -1;
+  // 行级高亮覆盖层：不换行（大文本）时每行一个 div.rl，编辑时只重算/替换变化的那几行
+  let ovLines = null;
+  let ovEls = null;
+  let ovBuilt = false;
+
+  const buildLineOverlay = (linesArr, htmlArr) => {
+    hlCode.innerHTML = '';
+    hlCode.classList.add('line-hl');
+    const frag = document.createDocumentFragment();
+    ovEls = new Array(linesArr.length);
+    for (let i = 0; i < linesArr.length; i += 1) {
+      const rowEl = document.createElement('div');
+      rowEl.className = 'rl';
+      const h2 = htmlArr && typeof htmlArr[i] === 'string' ? htmlArr[i] : highlightJson(linesArr[i]);
+      if (h2) rowEl.innerHTML = h2;
+      frag.appendChild(rowEl);
+      ovEls[i] = rowEl;
+    }
+    hlCode.appendChild(frag);
+    ovLines = linesArr.slice();
+    ovBuilt = true;
+  };
+  const updateLineOverlay = (linesArr) => {
+    if (!ovBuilt || !ovEls || !ovLines || ovLines.length !== linesArr.length) {
+      buildLineOverlay(linesArr, null);
+      return;
+    }
+    const n = linesArr.length;
+    let pre = 0;
+    while (pre < n && ovLines[pre] === linesArr[pre]) pre += 1;
+    if (pre === n) return;
+    let suf = 0;
+    while (suf < n - pre && ovLines[n - 1 - suf] === linesArr[n - 1 - suf]) suf += 1;
+    for (let i = pre; i < n - suf; i += 1) {
+      ovLines[i] = linesArr[i];
+      const html = highlightJson(linesArr[i]);
+      if (html) ovEls[i].innerHTML = html;
+      else ovEls[i].textContent = '';
+    }
+  };
+
   const paint = (opts) => {
     const typing = !!(opts && opts.typing);
     const text = ta.value;
@@ -2279,47 +2320,49 @@ function renderRawPane(tab) {
     // WKWebView 里光改 CSS white-space 不够：textarea 的 wrap 属性还是 soft，方向键仍按软换行的视觉行移动，
     // 在 18 万字符的长行上按 ↓ 会跳到长行末尾并横滚出去。不换行时必须同步设 wrap="off"。
     ta.setAttribute('wrap', useWrap ? 'soft' : 'off');
-    if (hlTimer) {
-      clearTimeout(hlTimer);
-      hlTimer = 0;
-    }
-    if (typing && text.length > BIG_HL_DEFER) {
-      // 大文本输入中：只关掉高亮层让 textarea 直接显字；
-      // 不读布局（clientWidth/scrollTop/getComputedStyle 会强制整篇 reflow）、不重写高亮与行号，
-      // 停手 240ms 后再做一次完整排版 + 高亮
-      editor.classList.remove('has-hl');
-      editor.classList.add('hl-pending');
-      hlTimer = setTimeout(() => {
-        hlTimer = 0;
-        paint();
-      }, 240);
-      return;
-    }
 
-    editor.classList.remove('hl-pending');
     if (!canHl) {
       editor.classList.remove('has-hl');
       if (hlCode.innerHTML) hlCode.innerHTML = '';
-    } else if (text.length > BIG_HL_DEFER) {
-      // 大文本：高亮交给 Rust 后端算（不占 WebView 主线程），算完再挂到覆盖层
-      editor.classList.remove('has-hl');
-      const finish = (html) => {
-        if (seq !== hlSeq) return;
-        hlCode.innerHTML = (typeof html === 'string' && html ? html : highlightJson(text)) + '\n';
+      hlCode.classList.remove('line-hl');
+      ovBuilt = false;
+    } else if (!useWrap) {
+      // 不换行（大文本）：行级高亮，编辑时只动变化的那一行（增量，不扫全篇）
+      if (!ovBuilt && !typing && text.length > BIG_HL_DEFER) {
+        // 首次打开大文本：整篇按行高亮交给 Rust 算（异步回来再挂），期间先显示纯文本
+        const snap = lines.slice();
+        try {
+          api.jsonHighlightLines(text).then((arr) => {
+            if (seq !== hlSeq) return;
+            buildLineOverlay(snap, Array.isArray(arr) ? arr : null);
+            editor.classList.add('has-hl');
+          }).catch(() => {
+            if (seq !== hlSeq) return;
+            buildLineOverlay(lines, null);
+            editor.classList.add('has-hl');
+          });
+        } catch (e) {
+          buildLineOverlay(lines, null);
+          editor.classList.add('has-hl');
+        }
+      } else {
+        updateLineOverlay(lines);
         editor.classList.add('has-hl');
-      };
-      try {
-        api.jsonHighlight(text).then(finish).catch(() => finish(null));
-      } catch (e) {
-        finish(null);
       }
     } else {
+      // 换行（小文本）：整篇高亮一次
+      hlCode.classList.remove('line-hl');
+      ovBuilt = false;
       editor.classList.add('has-hl');
       hlCode.innerHTML = highlightJson(text) + '\n';
     }
 
-    syncNumbers(useWrap, lines);
-    syncScroll();
+    // 换行模式行号要随折行算高度；不换行时行数不变就不用重写行号
+    if (useWrap || lines.length !== prevLineCount) {
+      prevLineCount = lines.length;
+      syncNumbers(useWrap, lines);
+    }
+    if (!typing) syncScroll();
 
     // 降级提示（只提示换行降级；高亮不再因内容大而关闭/提示）
     const notes = [];
@@ -2445,7 +2488,7 @@ function renderRawPane(tab) {
   paint();
   state.rawGutterSync = () => { if (state.rawWrap !== false) { const t3 = ta.value; const lines = t3.split('\n'); if (lines.length <= RAW_WRAP_MAX_LINES && t3.length <= RAW_WRAP_MAX_CHARS) syncNumbers(true, lines); } };
   const prevCleanup = state.rawCleanup;
-  state.rawCleanup = () => { if (prevCleanup) prevCleanup(); if (hlTimer) { clearTimeout(hlTimer); hlTimer = 0; } };
+  state.rawCleanup = () => { if (prevCleanup) prevCleanup(); };
   let lastW = -1;
   if (typeof ResizeObserver !== 'undefined') {
     const ro = new ResizeObserver(() => {

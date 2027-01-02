@@ -28,6 +28,7 @@ pub fn run() {
             store::read_text_file,
             store::write_text_file,
             highlight::json_highlight,
+            highlight::json_highlight_lines,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Pulse");
