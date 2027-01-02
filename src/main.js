@@ -1436,6 +1436,18 @@ function makeSendButton(tab) {
   return h('div', { class: 'send-split' }, sendBtn, caretBtn);
 }
 
+/** 取 canvas 2d 上下文量文字宽度（jsdom 没实现 getContext，返回 null 走近似值） */
+function measureCtx() {
+  if (_hlCanvasCtx) return _hlCanvasCtx;
+  if (typeof navigator !== 'undefined' && /jsdom|node\.js/i.test(String(navigator.userAgent || ''))) return null;
+  try {
+    _hlCanvasCtx = document.createElement('canvas').getContext('2d');
+  } catch (e) {
+    _hlCanvasCtx = null;
+  }
+  return _hlCanvasCtx || null;
+}
+
 /** 发送时由 Pulse 自动加上的请求头（Headers 页签里默认展示，跟实际发送一致） */
 function autoHeadersOf(d) {
   const url = String(d.url || '').trim();
@@ -1566,17 +1578,18 @@ function renderRequestBar(tab) {
     const text = urlInput.value;
     if (!text) return;
     const cs = getComputedStyle(urlInput);
-    if (!_hlCanvasCtx) _hlCanvasCtx = document.createElement('canvas').getContext('2d');
-    _hlCanvasCtx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    const mctx = measureCtx();
+    if (mctx) mctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
     const padL = parseFloat(cs.paddingLeft || 0);
     const clickX = e.clientX - urlInput.getBoundingClientRect().left - padL + urlInput.scrollLeft;
+    const approxW = 7.5;
     // 点击位置落在哪个变量 token 的像素区间里
     let hit = null;
     URL_VAR_RE.lastIndex = 0;
     let m;
     while ((m = URL_VAR_RE.exec(text))) {
-      const sx = _hlCanvasCtx.measureText(text.slice(0, m.index)).width;
-      const ex = _hlCanvasCtx.measureText(text.slice(0, m.index + m[0].length)).width;
+      const sx = mctx ? mctx.measureText(text.slice(0, m.index)).width : m.index * approxW;
+      const ex = mctx ? mctx.measureText(text.slice(0, m.index + m[0].length)).width : (m.index + m[0].length) * approxW;
       if (clickX >= sx - 2 && clickX <= ex + 2) { hit = { key: m[1], token: m[0], start: m.index, sx }; break; }
     }
     if (!hit) { hideVarPop(); return; }
@@ -2186,10 +2199,467 @@ const RAW_WRAP_MAX_LINES = 2000;
 const RAW_WRAP_MAX_CHARS = 60000; // 超过 6 万字符自动改为不换行：WKWebView 给 18 万字符的长行做自动折行排版非常慢，输入会延迟
 
 /** raw 编辑器：行号 gutter + JSON 高亮 overlay + 换行 / 不换行切换 + Beautify（超大内容自动降级保流畅） */
+// ---- 虚拟滚动编辑器（大文本 raw JSON 用）----
+// 只渲染可视区域的行与字符窗口，全文留在 JS 字符串里；像 Postman 的 Monaco 一样，18 万字符输入不再触发整篇排版。
+const VED_MIN_CHARS = 20000;
+const VED_LINE_H = 21;
+const VED_PAD_TOP = 10;
+const VED_PAD_BOTTOM = 16;
+const VED_GUTTER_W = 46;
+let _vedCharW = 0;
+function vedCharWidth() {
+  if (_vedCharW) return _vedCharW;
+  // jsdom 没有 canvas 实现，直接按 Menlo 12.5px 的近似字符宽
+  if (typeof navigator !== 'undefined' && /jsdom|node\.js/i.test(String(navigator.userAgent || ''))) {
+    _vedCharW = 7.6;
+    return _vedCharW;
+  }
+  try {
+    const ctx = measureCtx();
+    if (ctx) {
+      ctx.font = '12.5px Menlo, ui-monospace, monospace';
+      const w = ctx.measureText('MMMMMMMMMM').width / 10;
+      if (w > 2 && w < 20) { _vedCharW = w; return w; }
+    }
+  } catch (e) { /* ignore */ }
+  _vedCharW = 7.6;
+  return _vedCharW;
+}
+
+function renderRawVirtualPane(tab) {
+  const d = tab.draft;
+  const lang = rawLangOf(d) || 'json';
+  const charW = vedCharWidth();
+  const LH = VED_LINE_H;
+  const padTop = VED_PAD_TOP;
+  const gutterW = VED_GUTTER_W;
+
+  let text = String(d.bodyText || '');
+  let lines = [];
+  let lineStarts = [];
+  let maxLineLen = 0;
+  let caret = 0;
+  let anchor = 0;
+  let composing = false;
+  let composeText = '';
+  let rafId = 0;
+  let undoStack = [];
+  let redoStack = [];
+  let lastEditKind = '';
+  let lastEditAt = 0;
+
+  const el = h('div', { class: 'ved raw-editor' });
+  const scrollEl = h('div', { class: 'ved-scroll' });
+  const spacer = h('div', { class: 'ved-spacer' });
+  scrollEl.append(spacer);
+  const rowsEl = h('div', { class: 'ved-rows', 'aria-hidden': 'true' });
+  const ime = h('textarea', { class: 'ved-ime', spellcheck: 'false', autocomplete: 'off' });
+  ime.setAttribute('wrap', 'off');
+  el.append(scrollEl, rowsEl, ime);
+
+  const hintEl = h('span', { class: 'raw-big-hint' });
+  const langSel = h('select', { class: 'raw-lang-select', title: 'raw 的内容类型（决定自动带的 Content-Type）' },
+    RAW_LANGS.map(([v2, l]) => h('option', { value: v2 }, l)));
+  langSel.value = lang;
+  langSel.addEventListener('change', () => {
+    d.rawLang = langSel.value;
+    d.bodyMode = d.rawLang === 'json' ? 'json' : 'text';
+    refreshSubtabs(tab);
+  });
+  const wrapBtn = h('button', { class: 'chip raw-wrap-btn disabled', disabled: true, title: '内容太大，暂不支持折行（保持不换行以保证流畅）' }, '换行：不可用');
+  const beautify = () => {
+    try {
+      d.bodyText = JSON.stringify(parseJsonc(text), null, 2);
+      toast('已美化');
+      refreshSubtabs(tab);
+    } catch (e) { toast('JSON 格式有误: ' + e.message, 'err'); }
+  };
+
+  const rebuildLayout = () => {
+    lines = text.split('\n');
+    lineStarts = new Array(lines.length);
+    let off = 0;
+    let ml = 0;
+    for (let i = 0; i < lines.length; i += 1) {
+      lineStarts[i] = off;
+      off += lines[i].length + 1;
+      if (lines[i].length > ml) ml = lines[i].length;
+    }
+    maxLineLen = ml;
+    const viewW = scrollEl.clientWidth || 800;
+    const viewH = scrollEl.clientHeight || 320;
+    const contentH = padTop + lines.length * LH + VED_PAD_BOTTOM;
+    spacer.style.height = `${Math.max(contentH, viewH)}px`;
+    spacer.style.width = `${Math.max(gutterW + maxLineLen * charW + 40, viewW)}px`;
+    hintEl.textContent = `内容较大（${lines.length} 行），已改为不换行显示（虚拟滚动，只渲染可见区域）`;
+  };
+
+  const offsetToLineCol = (off) => {
+    const o = Math.max(0, Math.min(text.length, off));
+    let lo = 0;
+    let hi = lineStarts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (lineStarts[mid] <= o) lo = mid; else hi = mid - 1;
+    }
+    const line = lo;
+    const col = Math.min(lines[line].length, o - lineStarts[line]);
+    return { line, col };
+  };
+  const lineColToOffset = (line, col) => {
+    const li = Math.max(0, Math.min(lines.length - 1, line));
+    const c = Math.max(0, Math.min(lines[li].length, col));
+    return lineStarts[li] + c;
+  };
+
+  const selStart = () => Math.min(anchor, caret);
+  const selEnd = () => Math.max(anchor, caret);
+
+  const applyEdit = (newText, newCaret, kind) => {
+    const now = Date.now();
+    if (!(kind === lastEditKind && now - lastEditAt < 600 && undoStack.length)) {
+      undoStack.push({ text, caret, anchor });
+      if (undoStack.length > 80) undoStack.shift();
+      redoStack = [];
+    }
+    lastEditKind = kind;
+    lastEditAt = now;
+    text = newText;
+    d.bodyText = text;
+    rebuildLayout();
+    if (text.length < VED_MIN_CHARS / 2) {
+      // 删回到小内容了：切回普通 textarea 编辑器
+      refreshSubtabs(tab);
+      return;
+    }
+    caret = Math.max(0, Math.min(text.length, newCaret));
+    anchor = caret;
+    ensureCaretVisible();
+    render();
+  };
+
+  const replaceSelection = (ins, kind) => {
+    const s = selStart();
+    const e = selEnd();
+    const next = text.slice(0, s) + ins + text.slice(e);
+    applyEdit(next, s + ins.length, kind || 'type');
+  };
+
+  const undo = () => {
+    if (!undoStack.length) return;
+    redoStack.push({ text, caret, anchor });
+    const snap = undoStack.pop();
+    text = snap.text;
+    d.bodyText = text;
+    rebuildLayout();
+    caret = Math.min(snap.caret, text.length);
+    anchor = Math.min(snap.anchor, text.length);
+    lastEditKind = '';
+    ensureCaretVisible();
+    render();
+  };
+  const redo = () => {
+    if (!redoStack.length) return;
+    undoStack.push({ text, caret, anchor });
+    const snap = redoStack.pop();
+    text = snap.text;
+    d.bodyText = text;
+    rebuildLayout();
+    caret = Math.min(snap.caret, text.length);
+    anchor = Math.min(snap.anchor, text.length);
+    lastEditKind = '';
+    ensureCaretVisible();
+    render();
+  };
+
+  const render = () => {
+    rafId = 0;
+    const viewW = scrollEl.clientWidth || 800;
+    const viewH = scrollEl.clientHeight || 320;
+    const st = scrollEl.scrollTop;
+    const sl = scrollEl.scrollLeft;
+    const first = Math.max(0, Math.floor((st - padTop) / LH));
+    const last = Math.min(lines.length - 1, Math.floor((st - padTop + viewH) / LH) + 1);
+    const parts = [];
+    const focused = document.activeElement === ime;
+    for (let li = first; li <= last; li += 1) {
+      const line = lines[li];
+      const y = padTop + li * LH - st;
+      parts.push(`<div class="ved-ln" style="top:${y}px;width:${gutterW}px">${li + 1}</div>`);
+      const len = line.length;
+      const c0 = Math.max(0, Math.floor(sl / charW) - 2);
+      const c1 = Math.min(len, c0 + Math.ceil((viewW - gutterW) / charW) + 8);
+      if (len > 0 && c1 > c0) {
+        const slice = line.slice(c0, c1);
+        const x = gutterW + c0 * charW - sl;
+        parts.push(`<div class="ved-line" style="top:${y}px;left:${gutterW}px;width:${Math.max(0, viewW - gutterW)}px"><span class="ved-txt" style="left:${x - gutterW}px">${highlightJson(slice)}</span></div>`);
+      }
+    }
+    // 选区
+    if (anchor !== caret) {
+      const sa = offsetToLineCol(selStart());
+      const sb = offsetToLineCol(selEnd());
+      for (let li = sa.line; li <= sb.line && li <= last; li += 1) {
+        if (li < first) continue;
+        const segA = li === sa.line ? sa.col : 0;
+        const segB = li === sb.line ? sb.col : lines[li].length;
+        if (segB <= segA) continue;
+        const x0 = gutterW + segA * charW - sl;
+        const x1 = gutterW + segB * charW - sl;
+        const cx0 = Math.max(gutterW, x0);
+        const cx1 = Math.min(viewW, x1);
+        if (cx1 > cx0) {
+          parts.push(`<div class="ved-sel" style="top:${padTop + li * LH - st}px;left:${cx0}px;width:${cx1 - cx0}px;height:${LH}px"></div>`);
+        }
+      }
+    }
+    // 光标 / 输入法候选
+    const lc = offsetToLineCol(caret);
+    const cy = padTop + lc.line * LH - st;
+    const cx = gutterW + lc.col * charW - sl;
+    if (cy >= -LH && cy <= viewH) {
+      if (focused && !composing) {
+        parts.push(`<div class="ved-caret" style="top:${cy}px;left:${cx}px;height:${LH}px"></div>`);
+      }
+      if (composing && composeText) {
+        parts.push(`<div class="ved-compose" style="top:${cy}px;left:${cx}px;height:${LH}px">${escapeHtml(composeText)}</div>`);
+      }
+    }
+    rowsEl.innerHTML = parts.join('');
+    ime.style.left = `${Math.max(0, Math.min(viewW - 2, cx))}px`;
+    ime.style.top = `${Math.max(0, Math.min(viewH - LH, cy))}px`;
+  };
+
+  const scheduleRender = () => {
+    if (rafId) return;
+    rafId = rafFn(() => { if (rafId) { rafId = 0; render(); } });
+  };
+
+  const ensureCaretVisible = () => {
+    const lc = offsetToLineCol(caret);
+    const y = padTop + lc.line * LH;
+    const x = gutterW + lc.col * charW;
+    const viewW = scrollEl.clientWidth || 800;
+    const viewH = scrollEl.clientHeight || 320;
+    const st = scrollEl.scrollTop;
+    const sl = scrollEl.scrollLeft;
+    let nst = st;
+    let nsl = sl;
+    if (y < st + padTop) nst = Math.max(0, y - padTop);
+    else if (y + LH > st + viewH - 2) nst = y + LH - viewH + 6;
+    if (x < sl + gutterW + 4) nsl = Math.max(0, x - gutterW - 8);
+    else if (x > sl + viewW - 12) nsl = x - viewW + 40;
+    if (nst !== st) scrollEl.scrollTop = nst;
+    if (nsl !== sl) scrollEl.scrollLeft = nsl;
+  };
+
+  const moveCaret = (nextCaret, extend) => {
+    caret = Math.max(0, Math.min(text.length, nextCaret));
+    if (!extend) anchor = caret;
+    ensureCaretVisible();
+    render();
+  };
+
+  const deleteBack = () => {
+    if (anchor !== caret) { replaceSelection('', 'del'); return; }
+    if (caret <= 0) return;
+    applyEdit(text.slice(0, caret - 1) + text.slice(caret), caret - 1, 'del');
+  };
+  const deleteForward = () => {
+    if (anchor !== caret) { replaceSelection('', 'del'); return; }
+    if (caret >= text.length) return;
+    applyEdit(text.slice(0, caret) + text.slice(caret + 1), caret, 'del');
+  };
+
+  // ---- 输入（隐藏 textarea 承接键盘 / IME / 剪贴板）----
+  ime.addEventListener('keydown', (e) => {
+    if (e.isComposing || composing) return;
+    const meta = e.metaKey || e.ctrlKey;
+    const key = e.key;
+    if (meta) {
+      const k = key.toLowerCase();
+      if (k === 'a') {
+        e.preventDefault();
+        anchor = 0;
+        caret = text.length;
+        ensureCaretVisible();
+        render();
+      } else if (k === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) redo(); else undo();
+      } else if (k === 'b' || k === 'i' || k === 'u') {
+        // ignore formatting shortcuts
+      }
+      return;
+    }
+    const extend = e.shiftKey;
+    if (key === 'ArrowLeft') {
+      e.preventDefault();
+      if (!extend && anchor !== caret) moveCaret(selStart(), false);
+      else moveCaret(caret - 1, extend);
+      return;
+    }
+    if (key === 'ArrowRight') {
+      e.preventDefault();
+      if (!extend && anchor !== caret) moveCaret(selEnd(), false);
+      else moveCaret(caret + 1, extend);
+      return;
+    }
+    if (key === 'ArrowUp' || key === 'ArrowDown') {
+      e.preventDefault();
+      const lc = offsetToLineCol(caret);
+      const viewH = scrollEl.clientHeight || 320;
+      const step = e.altKey || e.metaKey ? 1 : 1;
+      const li = Math.max(0, Math.min(lines.length - 1, lc.line + (key === 'ArrowUp' ? -step : step)));
+      moveCaret(lineColToOffset(li, lc.col), extend);
+      return;
+    }
+    if (key === 'PageUp' || key === 'PageDown') {
+      e.preventDefault();
+      const lc = offsetToLineCol(caret);
+      const page = Math.max(1, Math.floor((scrollEl.clientHeight || 320) / LH) - 1);
+      const li = Math.max(0, Math.min(lines.length - 1, lc.line + (key === 'PageUp' ? -page : page)));
+      moveCaret(lineColToOffset(li, lc.col), extend);
+      return;
+    }
+    if (key === 'Home' || key === 'End') {
+      e.preventDefault();
+      const lc = offsetToLineCol(caret);
+      moveCaret(lineColToOffset(lc.line, key === 'Home' ? 0 : lines[lc.line].length), extend);
+      return;
+    }
+    if (key === 'Backspace') { e.preventDefault(); deleteBack(); return; }
+    if (key === 'Delete') { e.preventDefault(); deleteForward(); return; }
+    if (key === 'Enter') { e.preventDefault(); replaceSelection('\n', 'newline'); return; }
+    if (key === 'Tab') { e.preventDefault(); replaceSelection('  ', 'tab'); return; }
+    if (!e.altKey && key.length === 1) {
+      e.preventDefault();
+      replaceSelection(key, 'type');
+    }
+  });
+  ime.addEventListener('input', () => {
+    if (composing) return;
+    const v = ime.value;
+    if (v) {
+      ime.value = '';
+      replaceSelection(v, 'type');
+    }
+  });
+  ime.addEventListener('compositionstart', () => { composing = true; composeText = ''; render(); });
+  ime.addEventListener('compositionupdate', (ev) => { composeText = ev.data || ''; render(); });
+  ime.addEventListener('compositionend', (ev) => {
+    composing = false;
+    const t = ev.data || '';
+    composeText = '';
+    ime.value = '';
+    if (t) replaceSelection(t, 'type');
+    render();
+  });
+  ime.addEventListener('paste', (ev) => {
+    ev.preventDefault();
+    const t = ((ev.clipboardData || window.clipboardData) || { getData: () => '' }).getData('text/plain') || '';
+    if (t) replaceSelection(t, 'paste');
+  });
+  ime.addEventListener('copy', (ev) => {
+    if (anchor === caret) return;
+    if (ev.clipboardData) ev.clipboardData.setData('text/plain', text.slice(selStart(), selEnd()));
+    ev.preventDefault();
+  });
+  ime.addEventListener('cut', (ev) => {
+    if (anchor === caret) return;
+    if (ev.clipboardData) ev.clipboardData.setData('text/plain', text.slice(selStart(), selEnd()));
+    ev.preventDefault();
+    replaceSelection('', 'cut');
+  });
+  ime.addEventListener('focus', () => { el.classList.add('ved-focused'); render(); });
+  ime.addEventListener('blur', () => { el.classList.remove('ved-focused'); render(); });
+
+  // ---- 鼠标：定位光标 / 拖选 / 双击选词 ----
+  let dragSel = false;
+  const posToCaret = (ev, extend) => {
+    const rect = el.getBoundingClientRect();
+    const x = ev.clientX - rect.left - gutterW + scrollEl.scrollLeft;
+    const y = ev.clientY - rect.top - padTop + scrollEl.scrollTop;
+    const li = Math.max(0, Math.min(lines.length - 1, Math.floor(y / LH)));
+    const col = Math.max(0, Math.min(lines[li].length, Math.round(x / charW)));
+    caret = lineColToOffset(li, col);
+    if (!extend) anchor = caret;
+    render();
+  };
+  el.addEventListener('mousedown', (ev) => {
+    if (ev.button !== 0) return;
+    const rect = el.getBoundingClientRect();
+    const x = ev.clientX - rect.left;
+    const y = ev.clientY - rect.top;
+    if (x >= scrollEl.clientWidth || y >= scrollEl.clientHeight) return; // 点在滚动条上
+    ev.preventDefault();
+    ime.focus();
+    posToCaret(ev, ev.shiftKey);
+    dragSel = true;
+    const onMove = (mv) => { if (dragSel) posToCaret(mv, true); };
+    const onUp = () => {
+      dragSel = false;
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  });
+  el.addEventListener('dblclick', (ev) => {
+    posToCaret(ev, false);
+    const lc = offsetToLineCol(caret);
+    const line = lines[lc.line];
+    let a = lc.col;
+    let b = lc.col;
+    const isWord = (ch) => /[A-Za-z0-9_$]/.test(ch);
+    while (a > 0 && isWord(line[a - 1])) a -= 1;
+    while (b < line.length && isWord(line[b])) b += 1;
+    anchor = lineColToOffset(lc.line, a);
+    caret = lineColToOffset(lc.line, b);
+    render();
+  });
+
+  scrollEl.addEventListener('scroll', () => scheduleRender());
+
+  text = String(d.bodyText || '');
+  rebuildLayout();
+  if (typeof ResizeObserver !== 'undefined') {
+    let lastW = -1;
+    let lastH = -1;
+    const ro = new ResizeObserver(() => {
+      const w2 = el.clientWidth;
+      const h2 = el.clientHeight;
+      if (w2 !== lastW || h2 !== lastH) {
+        lastW = w2;
+        lastH = h2;
+        rebuildLayout();
+        render();
+      }
+    });
+    ro.observe(el);
+    state.rawCleanup = () => { try { ro.disconnect(); } catch (e) { /* ignore */ } };
+  }
+  render();
+
+  return {
+    toolbar: h('div', { class: 'raw-toolbar' },
+      langSel,
+      hintEl,
+      wrapBtn,
+      h('button', { class: 'btn btn-ghost raw-beautify', title: '格式化（Beautify）', onclick: beautify }, 'Beautify'),
+    ),
+    editor: el,
+  };
+}
+
 function renderRawPane(tab) {
   const d = tab.draft;
   const lang = rawLangOf(d);
   const wrapped = state.rawWrap !== false;
+  // 大文本（>2 万字符）用虚拟滚动编辑器，避免每次输入把整篇文本重新排版（Postman 同款思路）
+  if (lang === 'json' && String(d.bodyText || '').length > VED_MIN_CHARS) {
+    return renderRawVirtualPane(tab);
+  }
 
   const ta = h('textarea', {
     class: 'raw-textarea',
@@ -2310,7 +2780,15 @@ function renderRawPane(tab) {
     });
   };
 
-  ta.addEventListener('input', () => { d.bodyText = ta.value; schedule(true); });
+  ta.addEventListener('input', () => {
+    d.bodyText = ta.value;
+    if (lang === 'json' && ta.value.length > VED_MIN_CHARS) {
+      if (hlTimer) { clearTimeout(hlTimer); hlTimer = 0; }
+      refreshSubtabs(tab);
+      return;
+    }
+    schedule(true);
+  });
   ta.addEventListener('scroll', syncScroll);
 
   const langSel = h('select', { class: 'raw-lang-select', title: 'raw 的内容类型（决定自动带的 Content-Type）' },
