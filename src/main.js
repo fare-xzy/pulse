@@ -2124,7 +2124,7 @@ function rawMirrorEl() {
   return m;
 }
 
-const RAW_HL_MAX = 150000;
+const RAW_HL_MAX = 5000000; // 高亮上限放宽到 5MB（Postman 一样大 JSON 也保持高亮），超出才静默降级
 const RAW_WRAP_MAX_LINES = 2000;
 const RAW_WRAP_MAX_CHARS = 500000;
 
@@ -2213,9 +2213,8 @@ function renderRawPane(tab) {
     syncNumbers(useWrap, lines);
     syncScroll();
 
-    // 降级提示
+    // 降级提示（只提示换行降级；高亮不再因内容大而关闭/提示）
     const notes = [];
-    if (lang === 'json' && !canHl) notes.push('内容较大，已关闭语法高亮');
     if (wrapped && !wrapOk) notes.push(`内容较大（${lines.length} 行），已改为不换行显示`);
     hintEl.textContent = notes.join('；');
     wrapBtn.disabled = !wrapOk;
@@ -2223,7 +2222,7 @@ function renderRawPane(tab) {
     wrapBtn.textContent = wrapOk ? (wrapped ? '换行：开' : '换行：关') : '换行：不可用';
     wrapBtn.title = wrapOk
       ? (wrapped ? '当前：长行自动折行（点一下改成不换行，横向滚动）' : '当前：不换行（点一下改成自动换行）')
-      : '内容太大，暂不支持折行（关闭高亮 + 不换行以保证流畅）';
+      : '内容太大，暂不支持折行（保持不换行以保证流畅）';
   };
 
   let rafId = 0;
@@ -3153,58 +3152,28 @@ function formatXml(xml) {
 }
 
 let _hlCanvasCtx = null;
+// JSONC 正则分词：字符串 / 行注释 / 块注释 / 布尔 / null / 数字 一次性匹配；
+// 非匹配段只做转义、原样保留（不改长度，能和透明 textarea 逐字对齐）。
+const JSONC_TOKEN_RE = /\/\/[^\n\r]*|\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"(?:[ \t]*:)?|\b(?:true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
 function highlightJson(text) {
-  // JSONC 感知高亮：注释（// 与 /* */）单独上色，其它字符原样保留（不能改长度，要和 textarea 对齐）
   const esc = (x) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const out = [];
-  const n = text.length;
-  let i2 = 0;
-  while (i2 < n) {
-    const ch = text[i2];
-    if (ch === ' ' || ch === '\n' || ch === '\t' || ch === '\r') { out.push(ch); i2 += 1; continue; }
-    if (ch === '/' && text[i2 + 1] === '/') {
-      let j2 = i2;
-      while (j2 < n && text[j2] !== '\n') j2 += 1;
-      out.push(`<span class="j-com">${esc(text.slice(i2, j2))}</span>`);
-      i2 = j2;
-      continue;
-    }
-    if (ch === '/' && text[i2 + 1] === '*') {
-      let j2 = i2 + 2;
-      while (j2 < n && !(text[j2] === '*' && text[j2 + 1] === '/')) j2 += 1;
-      j2 = Math.min(n, j2 + 2);
-      out.push(`<span class="j-com">${esc(text.slice(i2, j2))}</span>`);
-      i2 = j2;
-      continue;
-    }
-    if (ch === '"') {
-      let j2 = i2 + 1;
-      while (j2 < n) {
-        if (text[j2] === '\\') { j2 += 2; continue; }
-        if (text[j2] === '"') { j2 += 1; break; }
-        j2 += 1;
-      }
-      let k2 = j2;
-      while (k2 < n && (text[k2] === ' ' || text[k2] === '\t' || text[k2] === '\n' || text[k2] === '\r')) k2 += 1;
-      const cls = text[k2] === ':' ? 'j-key' : 'j-str';
-      out.push(`<span class="${cls}">${esc(text.slice(i2, j2))}</span>`);
-      i2 = j2;
-      continue;
-    }
-    if (ch === '-' || (ch >= '0' && ch <= '9')) {
-      let j2 = i2 + 1;
-      while (j2 < n && /[0-9eE+\-.]/.test(text[j2])) j2 += 1;
-      out.push(`<span class="j-num">${esc(text.slice(i2, j2))}</span>`);
-      i2 = j2;
-      continue;
-    }
-    if (text.startsWith('true', i2)) { out.push('<span class="j-bool">true</span>'); i2 += 4; continue; }
-    if (text.startsWith('false', i2)) { out.push('<span class="j-bool">false</span>'); i2 += 5; continue; }
-    if (text.startsWith('null', i2)) { out.push('<span class="j-null">null</span>'); i2 += 4; continue; }
-    out.push(esc(ch));
-    i2 += 1;
+  let out = '';
+  let last = 0;
+  JSONC_TOKEN_RE.lastIndex = 0;
+  let m;
+  while ((m = JSONC_TOKEN_RE.exec(text))) {
+    const tok = m[0];
+    if (m.index > last) out += esc(text.slice(last, m.index));
+    let cls = 'j-num';
+    if (tok.startsWith('//') || tok.startsWith('/*')) cls = 'j-com';
+    else if (tok.startsWith('"')) cls = /:[ \t]*$/.test(tok) ? 'j-key' : 'j-str';
+    else if (tok === 'true' || tok === 'false') cls = 'j-bool';
+    else if (tok === 'null') cls = 'j-null';
+    out += `<span class="${cls}">${esc(tok)}</span>`;
+    last = m.index + tok.length;
   }
-  return out.join('');
+  if (last < text.length) out += esc(text.slice(last));
+  return out;
 }
 
 function renderRespBody(r, tab) {
