@@ -1703,6 +1703,160 @@ const HEADER_PRESETS = [
 ];
 
 /** Params / Headers 的表格（Key | Value | Description + Bulk Edit + Presets + ⋯，空行输入自动成行） */
+// ---- Headers 自动补全（Postman 风格：Key 下拉常见请求头、Value 下拉常见取值）----
+const COMMON_HEADER_NAMES = [
+  'Accept', 'Accept-Charset', 'Accept-Encoding', 'Accept-Language', 'Accept-Datetime',
+  'Access-Control-Request-Headers', 'Access-Control-Request-Method', 'Authorization',
+  'Cache-Control', 'Connection', 'Content-Disposition', 'Content-Length', 'Content-Type',
+  'Cookie', 'Date', 'Expect', 'Forwarded', 'From', 'Host', 'If-Match', 'If-Modified-Since',
+  'If-None-Match', 'If-Range', 'If-Unmodified-Since', 'Max-Forwards', 'Origin', 'Pragma',
+  'Prefer', 'Proxy-Authorization', 'Range', 'Referer', 'TE', 'Trailer', 'Transfer-Encoding',
+  'Upgrade', 'User-Agent', 'Via', 'Warning',
+];
+const EXTRA_HEADER_NAMES = [
+  'Accept-Ranges', 'Access-Control-Allow-Credentials', 'Access-Control-Allow-Headers',
+  'Access-Control-Allow-Methods', 'Access-Control-Allow-Origin', 'Access-Control-Expose-Headers',
+  'Access-Control-Max-Age', 'Content-Encoding', 'Content-Language', 'Content-Location',
+  'Content-Range', 'Cookie2', 'DNT', 'Keep-Alive', 'Link', 'Proxy-Authenticate',
+  'Retry-After', 'Server', 'Set-Cookie', 'Strict-Transport-Security', 'Vary', 'WWW-Authenticate',
+  'X-Api-Key', 'X-Auth-Token', 'X-Correlation-Id', 'X-CSRF-Token', 'X-Forwarded-For',
+  'X-Forwarded-Host', 'X-Forwarded-Proto', 'X-HTTP-Method-Override', 'X-Request-Id',
+  'X-Requested-With', 'X-XSRF-Token',
+];
+const ALL_HEADER_NAMES = [...new Set([...COMMON_HEADER_NAMES, ...EXTRA_HEADER_NAMES])].sort((a, b) => a.localeCompare(b));
+
+const HEADER_VALUE_PRESETS = {
+  'content-type': [
+    'application/atom+xml', 'application/ecmascript', 'application/json', 'application/vnd.api+json',
+    'application/javascript', 'application/octet-stream', 'application/ogg', 'application/pdf',
+    'application/x-www-form-urlencoded', 'application/xml', 'application/graphql',
+    'multipart/form-data', 'text/plain', 'text/html', 'text/css', 'text/csv', 'text/xml',
+    'image/png', 'image/jpeg', 'image/gif', 'image/svg+xml',
+    'application/json; charset=utf-8', 'text/plain; charset=utf-8', 'text/html; charset=utf-8',
+  ],
+  'accept': ['*/*', 'application/json', 'application/xml', 'application/octet-stream', 'text/plain', 'text/html', 'text/css', 'text/javascript', 'image/png', 'image/jpeg'],
+  'accept-encoding': ['gzip, deflate, br', 'gzip, deflate', 'gzip', 'deflate', 'br', 'zstd', 'identity', '*'],
+  'accept-charset': ['utf-8', 'iso-8859-1', 'utf-8, iso-8859-1;q=0.5'],
+  'accept-language': ['zh-CN', 'zh-CN,zh;q=0.9', 'en-US', 'en-US,en;q=0.9', 'zh-CN,zh;q=0.9,en;q=0.8', 'zh-TW', 'ja-JP'],
+  'connection': ['keep-alive', 'close'],
+  'cache-control': ['no-cache', 'no-store', 'no-transform', 'only-if-cached', 'max-age=0', 'max-age=3600', 'must-revalidate', 'public', 'private'],
+  'authorization': ['Bearer ', 'Basic ', 'Digest '],
+  'access-control-request-method': ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'],
+  'x-requested-with': ['XMLHttpRequest'],
+  'content-encoding': ['gzip', 'deflate', 'br', 'identity'],
+  'pragma': ['no-cache'],
+  'prefer': ['return=representation', 'return=minimal', 'respond-async'],
+  'te': ['trailers', 'gzip', 'deflate'],
+  'upgrade': ['websocket', 'h2c'],
+  'dnt': ['1'],
+  'x-http-method-override': ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+};
+
+function headerNameSuggestions(q) {
+  const needle = String(q || '').trim().toLowerCase();
+  const commonSet = new Set(COMMON_HEADER_NAMES);
+  return ALL_HEADER_NAMES
+    .filter((v) => !needle || v.toLowerCase().includes(needle))
+    .map((v) => ({ value: v, common: commonSet.has(v) }))
+    .sort((a, b) => Number(b.common) - Number(a.common) || a.value.localeCompare(b.value))
+    .slice(0, 60);
+}
+
+function headerValueSuggestions(key, q) {
+  const list = HEADER_VALUE_PRESETS[String(key || '').trim().toLowerCase()] || [];
+  const needle = String(q || '').trim().toLowerCase();
+  if (!list.length) return [];
+  const hit = list.filter((v) => !needle || v.toLowerCase().startsWith(needle));
+  // 当前值不是常见取值的开头时（比如手填的数字），仍然给出全部常见取值供选择
+  return (hit.length ? hit : list).map((v) => ({ value: v }));
+}
+
+let suggestBox = null;
+function closeSuggest() {
+  if (suggestBox) {
+    suggestBox.remove();
+    suggestBox = null;
+  }
+}
+function attachSuggest(inp, getItems, onChosen) {
+  let items = [];
+  let active = -1;
+  const choose = (idx) => {
+    const it = items[idx];
+    if (!it) return;
+    closeSuggest();
+    inp.value = it.value;
+    const Ev = (inp.ownerDocument && inp.ownerDocument.defaultView && inp.ownerDocument.defaultView.Event) || Event;
+    inp.dispatchEvent(new Ev('input', { bubbles: true }));
+    if (onChosen) onChosen(it.value);
+  };
+  const paint = () => {
+    if (!suggestBox) return;
+    suggestBox.innerHTML = '';
+    items.forEach((it, i) => {
+      const rowEl = h('div', {
+        class: 'hd-item' + (i === active ? ' active' : '') + (it.common ? ' common' : ''),
+      }, it.value);
+      rowEl.addEventListener('mousedown', (ev) => {
+        ev.preventDefault();
+        choose(i);
+      });
+      suggestBox.append(rowEl);
+    });
+    const actEl = suggestBox.children[active];
+    if (actEl && actEl.scrollIntoView) actEl.scrollIntoView({ block: 'nearest' });
+  };
+  const open = () => {
+    items = getItems(inp.value) || [];
+    if (!items.length) {
+      closeSuggest();
+      return;
+    }
+    closeSuggest();
+    active = -1;
+    suggestBox = h('div', { class: 'hd-suggest' });
+    suggestBox._owner = inp;
+    document.body.append(suggestBox);
+    const r = inp.getBoundingClientRect();
+    suggestBox.style.left = `${Math.max(4, r.left)}px`;
+    suggestBox.style.top = `${r.bottom + 2}px`;
+    suggestBox.style.minWidth = `${Math.max(240, r.width)}px`;
+    paint();
+  };
+  inp.addEventListener('input', open);
+  inp.addEventListener('focus', () => { if (!String(inp.value || '').trim()) open(); });
+  inp.addEventListener('blur', () => {
+    setTimeout(() => { if (suggestBox && suggestBox._owner === inp) closeSuggest(); }, 120);
+  });
+  inp.addEventListener('keydown', (e) => {
+    if (!suggestBox) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      active = Math.min(items.length - 1, active + 1);
+      paint();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      active = Math.max(0, active - 1);
+      paint();
+    } else if (e.key === 'Enter' || e.key === 'Tab') {
+      if (active >= 0) {
+        e.preventDefault();
+        choose(active);
+      }
+    } else if (e.key === 'Escape') {
+      e.stopPropagation();
+      closeSuggest();
+    }
+  });
+  return { open, close: () => { if (suggestBox && suggestBox._owner === inp) closeSuggest(); } };
+}
+document.addEventListener('mousedown', (ev) => {
+  if (suggestBox && !suggestBox.contains(ev.target)) closeSuggest();
+}, true);
+window.addEventListener('scroll', (ev) => {
+  if (suggestBox && ev.target !== suggestBox) closeSuggest();
+}, true);
+
 function renderKvPane(tab, mode) {
   const d = tab.draft;
   const isParams = mode === 'params';
@@ -1837,6 +1991,15 @@ function renderKvPane(tab, mode) {
       const descIn = h('input', { class: 'bd-in', 'data-field': 'description', placeholder: 'Description', spellcheck: 'false' });
       descIn.value = row.description || '';
       descIn.addEventListener('input', () => { row.description = descIn.value; });
+      if (!isParams) {
+        let valSug = null;
+        attachSuggest(keyIn, headerNameSuggestions, () => {
+          // 选完 Key 直接跳到 Value（空值会弹该头的常见取值）
+          valIn.focus();
+          if (valSug) valSug.open();
+        });
+        valSug = attachSuggest(valIn, (q) => headerValueSuggestions(keyIn.value || row.key, q));
+      }
       return h('div', { class: 'bd-row kv-row' + (row.enabled === false ? ' kv-off' : '') },
         keyIn, valIn, descIn,
         h('button', { class: 'icon-btn bd-del', title: '删除', onclick: () => { list.splice(idx, 1); redraw(); syncUrl(); } }, '✕'),
@@ -1868,6 +2031,10 @@ function renderKvPane(tab, mode) {
       });
       inp.value = phantom[field] || '';
       inp.addEventListener('input', () => { phantom[field] = inp.value; commitPhantom(field); });
+      if (!isParams) {
+        if (field === 'key') attachSuggest(inp, headerNameSuggestions);
+        else if (field === 'value') attachSuggest(inp, (q) => headerValueSuggestions(phantom.key || '', q));
+      }
       return inp;
     };
     // 自动生成的请求头（只读展示，跟 Postman 一样默认显示）

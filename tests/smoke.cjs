@@ -317,6 +317,21 @@ console.error = (...a) => { errors.push(a.join(' ')); origErr(...a); };
   await new Promise((r) => setTimeout(r, 20));
   check('切回表格显示 2 行', d.querySelectorAll('#req-pane .kv-row').length === 2);
   check('Headers 表格默认展示自动生成的请求头', d.querySelectorAll('#req-pane .auto-row').length > 0 && [...d.querySelectorAll('#req-pane .auto-row .auto-key')].some((x) => x.textContent === 'Accept-Encoding'));
+  // Headers 自动补全（Postman 风格）：Key 常见头 / Value 常见取值
+  const hdrKeyIn = d.querySelector('#req-pane .kv-row input[data-field="key"]');
+  hdrKeyIn.focus();
+  hdrKeyIn.value = 'Content-T';
+  hdrKeyIn.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  const sug1 = d.querySelector('.hd-suggest');
+  check('Headers Key 弹出常见请求头补全', !!sug1 && [...sug1.querySelectorAll('.hd-item')].some((x) => x.textContent === 'Content-Type'));
+  const ctItem = [...sug1.querySelectorAll('.hd-item')].find((x) => x.textContent === 'Content-Type');
+  ctItem.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true }));
+  const hdrValIn = d.querySelector('#req-pane .kv-row input[data-field="value"]');
+  const sug2 = d.querySelector('.hd-suggest');
+  check('Headers 选 Key 后 Value 弹常见取值', !!sug2 && [...sug2.querySelectorAll('.hd-item')].some((x) => x.textContent === 'application/json'));
+  const jsonItem = [...sug2.querySelectorAll('.hd-item')].find((x) => x.textContent === 'application/json');
+  jsonItem.dispatchEvent(new dom.window.MouseEvent('mousedown', { bubbles: true }));
+  check('点选建议后填入 Value', hdrValIn.value === 'application/json');
 
   // Headers 新表：标题 / 三列 / Presets / ⋯ 菜单 / 空行自动成行
   check('Headers 标题 + 三列表头', (d.querySelector('#req-pane .bd-title') || {}).textContent === 'Headers' && d.querySelectorAll('#req-pane .bd-head .bd-h').length === 3);

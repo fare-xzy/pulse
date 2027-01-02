@@ -715,6 +715,18 @@ mark { background: #ffe58f; color: #111; border-radius: 2px; padding: 0 1px; }
 }
 .bd-auto-cell.auto-info { border-right: none; justify-content: center; color: var(--dim); cursor: default; }
 .bd-auto-toggle { font-size: 11.5px; height: 26px; padding: 0 8px; }
+/* Headers 自动补全下拉（Postman 风格） */
+.hd-suggest {
+  position: fixed; z-index: 200; max-height: 260px; overflow: auto;
+  padding: 4px; border-radius: 10px; background: var(--panel);
+  border: 1px solid var(--line); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
+}
+.hd-item {
+  padding: 6px 10px; border-radius: 6px; font-size: 12.5px; font-family: var(--mono);
+  color: var(--text-2); cursor: pointer; white-space: nowrap;
+}
+.hd-item.common { font-weight: 600; }
+.hd-item:hover, .hd-item.active { background: var(--panel-2); color: var(--text); }
 .bd-ph { background: transparent; }
 .bd-bulk-ta { border: none; border-radius: 0; min-height: 140px; }
 
