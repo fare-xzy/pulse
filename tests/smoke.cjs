@@ -213,7 +213,7 @@ console.error = (...a) => { errors.push(a.join(' ')); origErr(...a); };
   // 超大字符（单行 200KB）：关高亮（仍可折行）
   rawTaBig.value = '{"big":"' + 'x'.repeat(200000) + '"}';
   rawTaBig.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 80));
+  await new Promise((r) => setTimeout(r, 320));
   check('单行 200KB JSON 仍保持语法高亮 + 可折行（不再关高亮、无提示文字）', d.querySelector('.raw-editor').classList.contains('has-hl')
     && !!d.querySelector('.raw-hl .j-key') && !!d.querySelector('.raw-hl .j-str')
     && !d.querySelector('.raw-big-hint').textContent.includes('已关闭语法高亮')

@@ -2229,43 +2229,56 @@ function renderRawPane(tab) {
     const cw = ta.clientWidth >= 60 ? ta.clientWidth : 640;
     const w = Math.max(60, cw - parseFloat(cs.paddingLeft || 0) - parseFloat(cs.paddingRight || 0));
     const capacity = Math.max(8, Math.floor((w / RAW_CHAR_W) * 0.92));
-    const heights = new Array(lines.length).fill(RAW_LINE_H);
-    const longIdx = [];
-    for (let i2 = 0; i2 < lines.length; i2 += 1) if (lines[i2].length > capacity) longIdx.push(i2);
-    if (longIdx.length) {
-      const m = rawMirrorEl();
-      m.style.width = w + 'px';
-      m.style.fontFamily = cs.fontFamily;
-      m.style.fontSize = cs.fontSize;
-      m.style.lineHeight = cs.lineHeight;
-      m.style.letterSpacing = cs.letterSpacing;
-      m.innerHTML = longIdx.map((i2) => `<div>${escapeHtml(lines[i2])}</div>`).join('');
-      const kids = m.children;
-      for (let j = 0; j < longIdx.length; j += 1) {
-        const hgt = (kids[j] && kids[j].offsetHeight) || RAW_LINE_H;
-        if (hgt > RAW_LINE_H) heights[longIdx[j]] = hgt;
-      }
-    }
+    // 按字符数解析估算每行折成几行（不再用镜像 DOM 量高度：180KB 的单行镜像测量每次输入都会卡死）
     const out = [];
     for (let i2 = 0; i2 < lines.length; i2 += 1) {
-      out.push(`<div class="raw-ln" style="height:${heights[i2]}px">${i2 + 1}</div>`);
+      const line = lines[i2];
+      const len = line.length;
+      let rows2 = 1;
+      if (len > capacity) {
+        let cjk = 0;
+        for (let k = 0; k < len; k += 1) {
+          if (line.charCodeAt(k) > 0x2e7f) cjk += 1;
+        }
+        rows2 = Math.max(1, Math.ceil((len + cjk) / capacity));
+      }
+      out.push(`<div class="raw-ln" style="height:${rows2 * RAW_LINE_H}px">${i2 + 1}</div>`);
     }
     gutterIn.innerHTML = out.join('');
   };
 
-  const paint = () => {
+  const BIG_HL_DEFER = 60000; // 大文本输入时先不重算高亮（隐藏高亮层用纯文本渲染），停手后再高亮
+  let hlTimer = 0;
+  const paint = (opts) => {
+    const typing = !!(opts && opts.typing);
     const text = ta.value;
     const lines = text.split('\n');
     const canHl = lang === 'json' && text.length <= RAW_HL_MAX;
     const wrapOk = lines.length <= RAW_WRAP_MAX_LINES && text.length <= RAW_WRAP_MAX_CHARS;
     const useWrap = wrapped && wrapOk;
+    const deferHl = canHl && typing && text.length > BIG_HL_DEFER;
 
-    editor.classList.toggle('has-hl', canHl);
     editor.classList.toggle('wrapped', useWrap);
     ta.classList.toggle('wrapped', useWrap);
     hlPre.classList.toggle('wrapped', useWrap);
-    if (canHl) hlCode.innerHTML = highlightJson(text) + '\n';
-    else if (hlCode.innerHTML) hlCode.innerHTML = '';
+    if (hlTimer) {
+      clearTimeout(hlTimer);
+      hlTimer = 0;
+    }
+    if (deferHl) {
+      // 输入中：关掉高亮覆盖层（textarea 直接显字），停手 200ms 后再做一次完整高亮
+      editor.classList.remove('has-hl');
+      editor.classList.add('hl-pending');
+      hlTimer = setTimeout(() => {
+        hlTimer = 0;
+        paint();
+      }, 200);
+    } else {
+      editor.classList.remove('hl-pending');
+      editor.classList.toggle('has-hl', canHl);
+      if (canHl) hlCode.innerHTML = highlightJson(text) + '\n';
+      else if (hlCode.innerHTML) hlCode.innerHTML = '';
+    }
 
     syncNumbers(useWrap, lines);
     syncScroll();
@@ -2283,12 +2296,19 @@ function renderRawPane(tab) {
   };
 
   let rafId = 0;
-  const schedule = () => {
+  let pendingTyping = false;
+  const schedule = (typing) => {
+    pendingTyping = pendingTyping || !!typing;
     if (rafId) return;
-    rafId = rafFn(() => { rafId = 0; paint(); });
+    rafId = rafFn(() => {
+      rafId = 0;
+      const ty = pendingTyping;
+      pendingTyping = false;
+      paint({ typing: ty });
+    });
   };
 
-  ta.addEventListener('input', () => { d.bodyText = ta.value; schedule(); });
+  ta.addEventListener('input', () => { d.bodyText = ta.value; schedule(true); });
   ta.addEventListener('scroll', syncScroll);
 
   const langSel = h('select', { class: 'raw-lang-select', title: 'raw 的内容类型（决定自动带的 Content-Type）' },
@@ -2336,6 +2356,8 @@ function renderRawPane(tab) {
   // 同步画一次（宽度还没确定时按 640 估算，代价很小）；挂进 DOM 后由 ResizeObserver 按真实宽度重算行号
   paint();
   state.rawGutterSync = () => { if (state.rawWrap !== false) { const t3 = ta.value; const lines = t3.split('\n'); if (lines.length <= RAW_WRAP_MAX_LINES && t3.length <= RAW_WRAP_MAX_CHARS) syncNumbers(true, lines); } };
+  const prevCleanup = state.rawCleanup;
+  state.rawCleanup = () => { if (prevCleanup) prevCleanup(); if (hlTimer) { clearTimeout(hlTimer); hlTimer = 0; } };
   let lastW = -1;
   if (typeof ResizeObserver !== 'undefined') {
     const ro = new ResizeObserver(() => {
