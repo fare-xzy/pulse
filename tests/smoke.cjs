@@ -371,7 +371,7 @@ pm.test('返回 hello', () => pm.expect(pm.response.json().hello).to.equal('worl
   d.querySelector('.send-btn').click();
   await new Promise((r) => setTimeout(r, 150));
   const respTabs = [...d.querySelectorAll('.resp-tabs .sub-tab')].map((b) => b.textContent);
-  check('响应面板出现 测试(2/2) tab', respTabs.some((t) => t.includes('测试 (2/2)')));
+  check('响应面板出现 Test Results (2/2) tab', respTabs.some((t) => t.includes('Test Results (2/2)')));
   check('响应头有断言 badge', !!d.querySelector('.resp-head .badge-ok') && [...d.querySelectorAll('.resp-head .badge')].some((b) => b.textContent.includes('断言 2/2')));
   check('测试列表 2 条全绿', d.querySelectorAll('.tests-pane .test-row.pass').length === 2);
   check('测试断言列表出现', d.querySelectorAll('.test-row').length === 2);
@@ -444,7 +444,7 @@ pm.test('返回 hello', () => pm.expect(pm.response.json().hello).to.equal('worl
   await new Promise((r) => setTimeout(r, 150));
   window.__mockXml = false;
   // 之前脚本断言对 XML 会失败，响应面板默认停在「测试」tab → 切回响应体
-  [...d.querySelectorAll('.resp-tabs .sub-tab')].find((b) => b.textContent.includes('响应体')).click();
+  [...d.querySelectorAll('.resp-tabs .sub-tab')].find((b) => b.textContent.includes('Body')).click();
   await new Promise((r) => setTimeout(r, 30));
   const preXml = d.querySelector('.resp-content .code');
   check('XML 响应按行缩进美化', preXml && preXml.textContent.split('\n').length >= 3 && preXml.textContent.includes('  <b>1</b>'));

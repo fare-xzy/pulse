@@ -3114,7 +3114,7 @@ function renderResponse(tab) {
   if (!r) return h('div', { class: 'resp-empty' }, '点击「发送」后在这里查看响应');
   if (!r.ok) {
     wrap.append(
-      h('div', { class: 'resp-head' }, h('span', { class: 'badge badge-err' }, '请求失败')),
+      h('div', { class: 'resp-head resp-top' }, h('span', { class: 'badge badge-err' }, '请求失败')),
       h('pre', { class: 'resp-error' }, r.error || '未知错误'),
     );
     return wrap;
@@ -3125,12 +3125,12 @@ function renderResponse(tab) {
   const tests = Array.isArray(tab.testResults) ? tab.testResults : [];
   const passed = tests.filter((t) => t.pass).length;
 
-  const tabDefs = [];
-  if (tests.length) tabDefs.push(['tests', `测试 (${passed}/${tests.length})`]);
-  tabDefs.push(['body', '响应体'], ['headers', `响应头 (${(r.headers || []).length})`]);
+  const tabDefs = [['body', 'Body']];
   if (cookies.length) tabDefs.push(['cookies', `Cookies (${cookies.length})`]);
+  tabDefs.push(['headers', `Headers ${(r.headers || []).length}`]);
+  if (tests.length) tabDefs.push(['tests', `Test Results (${passed}/${tests.length})`]);
   const isHtml = /text\/html/i.test(r.contentType || '');
-  if (isHtml) tabDefs.push(['preview', '预览']);
+  if (isHtml) tabDefs.push(['preview', 'Preview']);
   let rt = tab.respTab || 'body';
   if (rt === 'cookies' && !cookies.length) rt = 'body';
   if (rt === 'tests' && !tests.length) rt = 'body';
@@ -3140,21 +3140,26 @@ function renderResponse(tab) {
     ? h('span', { class: 'badge ' + (passed === tests.length ? 'badge-ok' : 'badge-err') }, `断言 ${passed}/${tests.length}`)
     : null;
 
-  const head = h('div', { class: 'resp-head' },
-    h('span', { class: 'badge badge-' + cls }, `${r.status} ${r.statusText || ''}`.trim()),
-    testBadge,
-    h('span', { class: 'resp-meta' }, `${r.durationMs} ms`),
-    h('span', { class: 'resp-meta' }, formatBytes(r.sizeBytes)),
-    r.contentType ? h('span', { class: 'resp-meta resp-ct' }, r.contentType) : null,
-    r.finalUrl ? h('span', { class: 'resp-meta resp-final', title: r.finalUrl }, r.finalUrl) : null,
-  );
-
   const tabBar = h('div', { class: 'resp-tabs' },
     tabDefs.map(([id, label]) =>
       h('button', {
         class: 'sub-tab' + (rt === id ? ' active' : ''),
         onclick: () => { tab.respTab = id; refreshResponse(tab); },
       }, label),
+    ),
+  );
+  // 页签在左、状态/耗时/大小在右（跟 Postman 一样同一行）
+  const head = h('div', { class: 'resp-head resp-top' },
+    tabBar,
+    h('span', { class: 'resp-top-spacer' }),
+    h('span', { class: 'resp-top-meta' },
+      testBadge,
+      h('span', {
+        class: 'badge badge-' + cls,
+        title: r.finalUrl || '',
+      }, `${r.status} ${r.statusText || ''}`.trim()),
+      h('span', { class: 'resp-meta' }, `${r.durationMs} ms`),
+      h('span', { class: 'resp-meta' }, formatBytes(r.sizeBytes)),
     ),
   );
 
@@ -3165,7 +3170,7 @@ function renderResponse(tab) {
   else if (rt === 'cookies') content = renderRespCookies(cookies);
   else content = renderRespBody(r, tab);
 
-  wrap.append(head, tabBar, h('div', { class: 'resp-content' }, content));
+  wrap.append(head, h('div', { class: 'resp-content' }, content));
   return wrap;
 }
 
@@ -3250,22 +3255,38 @@ function renderRespBody(r, tab) {
   } catch { /* 非 JSON */ }
   if (pretty == null && /xml/i.test(r.contentType || '') && text.trim().startsWith('<')) pretty = formatXml(text);
   const showPretty = pretty != null && tab.pretty;
-  const pre = h('pre', { class: 'code' });
-  if (showPretty) {
-    if (isJson) pre.innerHTML = highlightJson(pretty);
-    else pre.textContent = pretty;
-  } else pre.textContent = text;
+
+  const gutterEl = h('div', { class: 'resp-code-gutter', 'aria-hidden': 'true' });
+  const pre = h('pre', { class: 'code resp-code-pre' });
+  const paintCode = (html, plain) => {
+    if (plain != null) pre.textContent = plain;
+    else pre.innerHTML = html;
+    const src = showPretty ? pretty : text;
+    const n = src.split('\n').length;
+    if (n > 0 && n <= 20000) {
+      const a = new Array(n);
+      for (let i2 = 0; i2 < n; i2 += 1) a[i2] = String(i2 + 1);
+      gutterEl.textContent = a.join('\n');
+    } else {
+      gutterEl.textContent = '';
+    }
+  };
+  const renderPlain = () => {
+    if (!showPretty) { paintCode(null, text); return; }
+    if (isJson) paintCode(highlightJson(pretty));
+    else paintCode(null, pretty);
+  };
+
   const findIn = h('input', { class: 'find-input', placeholder: '查找…', spellcheck: 'false' });
   const findInfo = h('span', { class: 'find-info' });
   findIn.addEventListener('input', () => {
     const q = findIn.value;
+    const src = showPretty ? pretty : text;
     if (!q) {
-      if (showPretty) pre.innerHTML = highlightJson(pretty);
-      else pre.textContent = text;
+      renderPlain();
       findInfo.textContent = '';
       return;
     }
-    const src = showPretty ? pretty : text;
     const low = src.toLowerCase();
     const needle = q.toLowerCase();
     let out = '';
@@ -3282,10 +3303,26 @@ function renderRespBody(r, tab) {
     findInfo.textContent = `${count} 处`;
   });
 
-  const tools = h('div', { class: 'resp-tools' },
-    pretty != null
-      ? h('button', { class: 'chip' + (tab.pretty ? ' active' : ''), onclick: () => { tab.pretty = !tab.pretty; refreshResponse(tab); } }, tab.pretty ? '已美化' : '已原始')
-      : null,
+  // 格式下拉（Postman 风格：{ } JSON ▾ / Raw）
+  const fmtOpts = [];
+  if (pretty != null) {
+    fmtOpts.push([isJson ? 'json' : 'text', isJson ? 'JSON' : 'Text']);
+    fmtOpts.push(['raw', 'Raw']);
+  } else {
+    fmtOpts.push(['raw', 'Text']);
+  }
+  const fmtSel = h('select', { class: 'resp-fmt-select', title: '响应体显示格式' },
+    fmtOpts.map(([v2, l2]) => h('option', { value: v2 }, l2)));
+  fmtSel.value = showPretty ? (isJson ? 'json' : 'text') : 'raw';
+  fmtSel.addEventListener('change', () => {
+    tab.pretty = fmtSel.value !== 'raw';
+    refreshResponse(tab);
+  });
+
+  const tools = h('div', { class: 'resp-body-toolbar' },
+    h('span', { class: 'resp-fmt-ico' }, '{}'),
+    fmtSel,
+    h('span', { class: 'resp-tools-spacer' }),
     h('button', { class: 'btn btn-ghost', onclick: async () => { if (await api.copyText(text)) toast('已复制响应体'); } }, '复制'),
     h('button', { class: 'btn btn-ghost', title: '存为示例响应（Mock Server 用）', onclick: () => {
       if (!Array.isArray(tab.draft.examples)) tab.draft.examples = [];
@@ -3305,11 +3342,14 @@ function renderRespBody(r, tab) {
       try { await api.writeTextFile(path, text); toast('已保存到 ' + path); }
       catch (e) { toast('保存失败: ' + (e && e.message ? e.message : e), 'err'); }
     } }, '保存到文件'),
-    h('span', { class: 'resp-tools-spacer' }),
     findIn,
     findInfo,
   );
-  wrap.append(tools, pre);
+  renderPlain();
+  const codeWrap = h('div', { class: 'resp-code-wrap' },
+    h('div', { class: 'resp-code-inner' }, gutterEl, pre),
+  );
+  wrap.append(tools, codeWrap);
   return wrap;
 }
 
