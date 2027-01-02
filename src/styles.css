@@ -969,3 +969,13 @@ html[data-theme="dark"] .tab:hover { background: rgba(148, 163, 184, 0.12); }
 }
 @keyframes open-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 .open-loading-text { font-size: 12.5px; color: var(--muted); }
+
+/* Body 页签排版优化：参数区留足呼吸感，工具栏左对齐（JSON 下拉在左、操作在右） */
+.req-pane { padding: 12px 16px 14px; flex: 1.15 1 0; }
+.body-pane { gap: 10px; }
+.body-radio-row { gap: 22px; padding: 2px 0 4px; }
+.body-radio { font-size: 13px; gap: 8px; }
+.raw-toolbar { justify-content: flex-start; gap: 10px; }
+.raw-big-hint { flex: 1; margin-right: 0; text-align: left; }
+.raw-lang-select { height: 30px; padding: 0 10px; border-radius: 8px; font-size: 12.5px; }
+.raw-wrap-btn { height: 28px; font-size: 12.5px; }

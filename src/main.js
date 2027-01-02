@@ -2344,8 +2344,8 @@ function renderRawPane(tab) {
 
   return h('div', { class: 'raw-wrap' },
     h('div', { class: 'raw-toolbar' },
-      hintEl,
       langSel,
+      hintEl,
       wrapBtn,
       h('button', { class: 'btn btn-ghost raw-beautify', title: '格式化（Beautify）', onclick: beautify }, 'Beautify'),
     ),
