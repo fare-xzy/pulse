@@ -979,3 +979,20 @@ html[data-theme="dark"] .tab:hover { background: rgba(148, 163, 184, 0.12); }
 .raw-big-hint { flex: 1; margin-right: 0; text-align: left; }
 .raw-lang-select { height: 30px; padding: 0 10px; border-radius: 8px; font-size: 12.5px; }
 .raw-wrap-btn { height: 28px; font-size: 12.5px; }
+
+/* Body 页签按 Postman 排列：类型单选 + JSON 下拉同一行（下拉紧跟 GraphQL、无边框青色），右侧 换行/Beautify，下面直接编辑框 */
+.body-radio-row { gap: 20px; flex-wrap: wrap; padding: 2px 0 2px; }
+.body-radio-row .raw-toolbar { display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; justify-content: flex-start; margin-left: 2px; }
+.body-radio-row .raw-lang-select {
+  height: 26px; padding: 0 4px; border: none; background: transparent; border-radius: 6px;
+  color: var(--accent); font-size: 12.5px; font-weight: 600; cursor: pointer;
+}
+.body-radio-row .raw-lang-select:hover { background: var(--accent-soft); }
+.body-radio-row .raw-big-hint { flex: 1 1 auto; margin: 0; text-align: left; min-width: 0; }
+.body-radio-row .raw-wrap-btn { height: 24px; font-size: 12px; }
+.body-radio-row .raw-beautify {
+  border: none; background: transparent; color: var(--accent); font-weight: 600;
+  height: 26px; padding: 0 8px; border-radius: 6px; font-size: 12.5px;
+}
+.body-radio-row .raw-beautify:hover { background: var(--accent-soft); }
+.body-pane > .raw-editor { flex: 1 1 auto; min-height: 140px; }

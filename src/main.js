@@ -2158,8 +2158,12 @@ function renderBodyPane(tab) {
     }),
   );
   const wrap = h('div', { class: 'body-pane' }, modeRow);
-  if (cur === 'raw') wrap.append(renderRawPane(tab));
-  else if (cur === 'graphql') wrap.append(renderGraphqlPane(tab));
+  if (cur === 'raw') {
+    // Postman 排列：类型单选 + JSON 下拉放同一行，工具按钮在右，下面直接是编辑框
+    const rawParts = renderRawPane(tab);
+    modeRow.append(rawParts.toolbar);
+    wrap.append(rawParts.editor);
+  } else if (cur === 'graphql') wrap.append(renderGraphqlPane(tab));
   else if (cur === 'form' || cur === 'multipart') wrap.append(renderBodyFormPane(tab, cur));
   else if (cur === 'binary') wrap.append(renderBinaryPane(tab));
   else wrap.append(h('div', { class: 'body-none-hint' }, '这个请求没有 body'));
@@ -2342,15 +2346,15 @@ function renderRawPane(tab) {
     state.rawCleanup = () => { try { ro.disconnect(); } catch (e) { /* ignore */ } };
   }
 
-  return h('div', { class: 'raw-wrap' },
-    h('div', { class: 'raw-toolbar' },
+  return {
+    toolbar: h('div', { class: 'raw-toolbar' },
       langSel,
       hintEl,
       wrapBtn,
       h('button', { class: 'btn btn-ghost raw-beautify', title: '格式化（Beautify）', onclick: beautify }, 'Beautify'),
     ),
     editor,
-  );
+  };
 }
 
 function renderGraphqlPane(tab) {
