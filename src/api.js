@@ -37,6 +37,9 @@ export const readTextFile = (path) => invoke('read_text_file', { path });
 
 export const writeTextFile = (path, content) => invoke('write_text_file', { path, content });
 
+// Rust 侧算 raw JSON 的语法高亮 HTML（大文本不占 WebView 主线程）
+export const jsonHighlight = (text) => invoke('json_highlight', { text });
+
 function pathOf(res) {
   if (!res) return null;
   if (typeof res === 'string') return res;

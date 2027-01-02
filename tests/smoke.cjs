@@ -195,7 +195,7 @@ console.error = (...a) => { errors.push(a.join(' ')); origErr(...a); };
   await new Promise((r) => setTimeout(r, 30));
   check('再点回到换行', d.querySelector('.raw-wrap-btn').textContent === '换行：开' && d.querySelector('.raw-textarea').classList.contains('wrapped'));
 
-  // 超大 JSON → 虚拟滚动编辑器（只渲染可视行/字符窗口，Postman 同款思路，输入不卡）
+  // 超大 JSON：实体 textarea 依旧，不换行 + 高亮（大文本高亮走 Rust 后端异步算）
   const bigLines = ['{'];
   for (let bi = 0; bi < 2500; bi += 1) bigLines.push(`  "k${bi}": "v${bi}",`);
   bigLines.push('  "end": 1');
@@ -205,24 +205,26 @@ console.error = (...a) => { errors.push(a.join(' ')); origErr(...a); };
   rawTaBig.value = bigJson;
   rawTaBig.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 60));
-  check('超大 JSON 自动切虚拟滚动编辑器（不再用大 textarea）', !!d.querySelector('.ved') && !d.querySelector('.raw-textarea'));
-  check('虚拟编辑器只渲染可视行 + 换行按钮禁用 + 提示', d.querySelectorAll('.ved .ved-ln').length > 0 && d.querySelectorAll('.ved .ved-ln').length < 80
+  check('超大行数自动降级：不换行 + 提示 + 换行按钮禁用（仍是实体 textarea）', !!d.querySelector('.raw-textarea')
     && d.querySelector('.raw-big-hint').textContent.includes('已改为不换行')
+    && !d.querySelector('.raw-textarea').classList.contains('wrapped')
+    && d.querySelector('.raw-wrap-btn').disabled === true
+    && d.querySelector('.raw-wrap-btn').textContent === '换行：不可用');
+  check('超大降级后行号仍是全部行（单文本 pre）', d.querySelector('.raw-gutter-in').textContent.trimEnd().split('\n').length === bigJson.split('\n').length);
+  // 输入 200KB 单行：输入中先显纯文本（hl-pending），停手后 Rust 高亮回来
+  rawTaBig.value = '{"big":"' + 'x'.repeat(200000) + '"}';
+  rawTaBig.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 40));
+  check('大文本输入中先隐藏高亮层（直接显 textarea 文本，不卡输入）', !!d.querySelector('.raw-editor.hl-pending'));
+  await new Promise((r) => setTimeout(r, 340));
+  check('停手后 200KB 单行仍保持语法高亮（大文本改不换行）', d.querySelector('.raw-editor').classList.contains('has-hl')
+    && !!d.querySelector('.raw-hl .j-key') && !!d.querySelector('.raw-hl .j-str')
+    && !d.querySelector('.raw-big-hint').textContent.includes('已关闭语法高亮')
     && d.querySelector('.raw-wrap-btn').disabled === true);
-  check('虚拟编辑器可视行有 JSON 高亮', !!d.querySelector('.ved .ved-txt .j-key') && !!d.querySelector('.ved .ved-txt .j-str'));
-  const vedIme = d.querySelector('.ved-ime');
-  vedIme.value = '{"big":"' + 'x'.repeat(200000) + '"}';
-  vedIme.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
+  rawTaBig.value = '{"a":1}';
+  rawTaBig.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 60));
-  check('虚拟编辑器插入 200KB 单行后仍只渲染可视窗口（横向窗口跟着光标滚过去）', !!d.querySelector('.ved') && d.querySelectorAll('.ved .ved-line').length < 60
-    && !!d.querySelector('.ved .ved-txt') && d.querySelector('.ved-scroll').scrollLeft > 0);
-  // 全选后替换成小内容 → 切回普通 textarea 编辑器
-  vedIme.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'a', metaKey: true, bubbles: true }));
-  vedIme.value = '{"a":1}';
-  vedIme.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 60));
-  check('删回小内容切回普通编辑器并恢复高亮 + 换行', !d.querySelector('.ved') && !!d.querySelector('.raw-textarea')
-    && d.querySelector('.raw-editor').classList.contains('has-hl')
+  check('换回小内容恢复高亮 + 换行', d.querySelector('.raw-editor').classList.contains('has-hl')
     && d.querySelector('.raw-textarea').classList.contains('wrapped')
     && d.querySelector('.raw-wrap-btn').disabled === false && d.querySelector('.raw-big-hint').textContent === '');
   // 切换类型到 JavaScript → bodyMode 变 text + rawLang=javascript

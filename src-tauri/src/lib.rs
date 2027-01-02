@@ -1,3 +1,4 @@
+mod highlight;
 mod http;
 mod mock;
 mod store;
@@ -26,6 +27,7 @@ pub fn run() {
             ws::ws_close,
             store::read_text_file,
             store::write_text_file,
+            highlight::json_highlight,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Pulse");

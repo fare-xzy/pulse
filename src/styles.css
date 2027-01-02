@@ -1042,27 +1042,3 @@ html[data-theme="dark"] .tab:hover { background: rgba(148, 163, 184, 0.12); }
 .raw-editor.hl-pending .raw-hl { display: none; }
 .raw-editor.hl-pending .raw-textarea { color: var(--text-2); caret-color: var(--text); }
 
-/* 虚拟滚动编辑器（大文本 raw JSON） */
-.ved { display: block; position: relative; overflow: hidden; user-select: none; background: var(--panel); }
-.ved.raw-editor { flex: 1 1 auto; min-height: 140px; height: auto; }
-.ved-scroll { position: absolute; inset: 0; overflow: auto; z-index: 1; }
-.ved-spacer { position: relative; }
-.ved-rows {
-  position: absolute; inset: 0; z-index: 2; overflow: hidden; pointer-events: none;
-  font-family: var(--mono); font-size: 12.5px; line-height: 21px;
-}
-.ved-ln {
-  position: absolute; left: 0; height: 21px; line-height: 21px; padding-right: 10px;
-  box-sizing: border-box; text-align: right; color: var(--dim); background: var(--panel); z-index: 3;
-}
-.ved-line { position: absolute; height: 21px; line-height: 21px; overflow: hidden; }
-.ved-txt { position: absolute; top: 0; white-space: pre; font-family: var(--mono); font-size: 12.5px; line-height: 21px; color: var(--text-2); }
-.ved-sel { position: absolute; background: rgba(15, 174, 134, 0.22); pointer-events: none; }
-.ved-caret { position: absolute; width: 2px; background: var(--text); pointer-events: none; animation: ved-blink 1.05s steps(1) infinite; }
-.ved-compose { position: absolute; font-family: var(--mono); font-size: 12.5px; line-height: 21px; white-space: pre; color: var(--text); background: var(--panel); border-bottom: 1px solid var(--accent); padding: 0 1px; pointer-events: none; z-index: 4; }
-@keyframes ved-blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
-.ved-ime {
-  position: absolute; z-index: 5; width: 2px; height: 21px; padding: 0; margin: 0; border: 0;
-  resize: none; overflow: hidden; opacity: 0; background: transparent; color: transparent;
-  pointer-events: none; font-family: var(--mono); font-size: 12.5px;
-}
