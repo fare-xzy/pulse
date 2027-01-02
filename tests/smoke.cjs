@@ -318,6 +318,10 @@ console.error = (...a) => { errors.push(a.join(' ')); origErr(...a); };
   check('切回表格显示 2 行', d.querySelectorAll('#req-pane .kv-row').length === 2);
   check('Headers 表格默认展示自动生成的请求头', d.querySelectorAll('#req-pane .auto-row').length > 0 && [...d.querySelectorAll('#req-pane .auto-row .auto-key')].some((x) => x.textContent === 'Accept-Encoding'));
   // Headers 自动补全（Postman 风格）：Key 常见头 / Value 常见取值
+  const hdrRows1 = [...d.querySelectorAll('#req-pane .bd-row')];
+  check('自动请求头排在上、用户行在下（新加的行在末尾空行上面）',
+    hdrRows1.findIndex((r) => r.classList.contains('auto-row')) >= 0
+    && hdrRows1.findIndex((r) => r.classList.contains('kv-row')) > hdrRows1.findIndex((r) => r.classList.contains('auto-row')));
   const hdrKeyIn = d.querySelector('#req-pane .kv-row input[data-field="key"]');
   hdrKeyIn.focus();
   hdrKeyIn.value = 'Content-T';

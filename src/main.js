@@ -2005,6 +2005,17 @@ function renderKvPane(tab, mode) {
         h('button', { class: 'icon-btn bd-del', title: '删除', onclick: () => { list.splice(idx, 1); redraw(); syncUrl(); } }, '✕'),
       );
     };
+    // 自动生成的请求头排在上面（跟 Postman 一样），用户自己加的行在下面、紧跟末尾空行
+    if (!isParams && !tab.hideAutoHeaders) {
+      for (const ah of autoHeadersOf(d)) {
+        wrap.append(h('div', { class: 'bd-row auto-row', title: '发送时自动生成' },
+          h('div', { class: 'bd-auto-cell auto-key' }, ah.key),
+          h('div', { class: 'bd-auto-cell auto-val' }, ah.value),
+          h('div', { class: 'bd-auto-cell' }, ''),
+          h('div', { class: 'bd-auto-cell auto-info' }, 'ⓘ'),
+        ));
+      }
+    }
     list.forEach((row, idx) => wrap.append(mkRow(row, idx)));
 
     // 末尾空行：一输入自动成行
@@ -2037,17 +2048,6 @@ function renderKvPane(tab, mode) {
       }
       return inp;
     };
-    // 自动生成的请求头（只读展示，跟 Postman 一样默认显示）
-    if (!isParams && !tab.hideAutoHeaders) {
-      for (const ah of autoHeadersOf(d)) {
-        wrap.append(h('div', { class: 'bd-row auto-row', title: '发送时自动生成' },
-          h('div', { class: 'bd-auto-cell auto-key' }, ah.key),
-          h('div', { class: 'bd-auto-cell auto-val' }, ah.value),
-          h('div', { class: 'bd-auto-cell' }, ''),
-          h('div', { class: 'bd-auto-cell auto-info' }, 'ⓘ'),
-        ));
-      }
-    }
     wrap.append(h('div', { class: 'bd-row bd-ph' }, phField('key'), phField('value'), phField('description'), h('span', {})));
   };
 
