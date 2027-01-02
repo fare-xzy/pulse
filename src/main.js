@@ -2276,6 +2276,9 @@ function renderRawPane(tab) {
     editor.classList.toggle('wrapped', useWrap);
     ta.classList.toggle('wrapped', useWrap);
     hlPre.classList.toggle('wrapped', useWrap);
+    // WKWebView 里光改 CSS white-space 不够：textarea 的 wrap 属性还是 soft，方向键仍按软换行的视觉行移动，
+    // 在 18 万字符的长行上按 ↓ 会跳到长行末尾并横滚出去。不换行时必须同步设 wrap="off"。
+    ta.setAttribute('wrap', useWrap ? 'soft' : 'off');
     if (hlTimer) {
       clearTimeout(hlTimer);
       hlTimer = 0;

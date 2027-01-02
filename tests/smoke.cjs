@@ -206,6 +206,7 @@ console.error = (...a) => { errors.push(a.join(' ')); origErr(...a); };
   rawTaBig.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 60));
   check('超大行数自动降级：不换行 + 提示 + 换行按钮禁用（仍是实体 textarea）', !!d.querySelector('.raw-textarea')
+    && d.querySelector('.raw-textarea').getAttribute('wrap') === 'off'
     && d.querySelector('.raw-big-hint').textContent.includes('已改为不换行')
     && !d.querySelector('.raw-textarea').classList.contains('wrapped')
     && d.querySelector('.raw-wrap-btn').disabled === true
@@ -225,6 +226,7 @@ console.error = (...a) => { errors.push(a.join(' ')); origErr(...a); };
   rawTaBig.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 60));
   check('换回小内容恢复高亮 + 换行', d.querySelector('.raw-editor').classList.contains('has-hl')
+    && d.querySelector('.raw-textarea').getAttribute('wrap') === 'soft'
     && d.querySelector('.raw-textarea').classList.contains('wrapped')
     && d.querySelector('.raw-wrap-btn').disabled === false && d.querySelector('.raw-big-hint').textContent === '');
   // 切换类型到 JavaScript → bodyMode 变 text + rawLang=javascript
