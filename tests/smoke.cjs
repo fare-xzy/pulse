@@ -311,10 +311,12 @@ console.error = (...a) => { errors.push(a.join(' ')); origErr(...a); };
   bulkTa.value = '# 注释\nX-Bulk: 1\nY-Bulk: two:three';
   bulkTa.dispatchEvent(new dom.window.Event('input', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 20));
-  check('批量编辑后 Headers 计数 2', [...d.querySelectorAll('.sub-tabs .sub-tab')].some((b) => b.textContent.includes('Headers (2)')));
+  const hdrTabLabel = ([...d.querySelectorAll('.sub-tabs .sub-tab')].find((b) => b.textContent.startsWith('Headers')) || {}).textContent || '';
+  check('批量编辑后 Headers 计数 ≥ 2（含自动生成的请求头）', /^Headers \((\d+)\)$/.test(hdrTabLabel) && Number(hdrTabLabel.match(/\d+/)[0]) >= 2);
   [...d.querySelectorAll('#req-pane .btn')].find((b) => b.textContent === '表格编辑').click();
   await new Promise((r) => setTimeout(r, 20));
   check('切回表格显示 2 行', d.querySelectorAll('#req-pane .kv-row').length === 2);
+  check('Headers 表格默认展示自动生成的请求头', d.querySelectorAll('#req-pane .auto-row').length > 0 && [...d.querySelectorAll('#req-pane .auto-row .auto-key')].some((x) => x.textContent === 'Accept-Encoding'));
 
   // Headers 新表：标题 / 三列 / Presets / ⋯ 菜单 / 空行自动成行
   check('Headers 标题 + 三列表头', (d.querySelector('#req-pane .bd-title') || {}).textContent === 'Headers' && d.querySelectorAll('#req-pane .bd-head .bd-h').length === 3);

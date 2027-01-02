@@ -1383,6 +1383,48 @@ function makeSendButton(tab) {
   return h('div', { class: 'send-split' }, sendBtn, caretBtn);
 }
 
+/** 发送时由 Pulse 自动加上的请求头（Headers 页签里默认展示，跟实际发送一致） */
+function autoHeadersOf(d) {
+  const url = String(d.url || '').trim();
+  const hasHost = /^(?:[a-zA-Z][\w+.-]*:)?\/\//.test(url);
+  const userSet = new Set(
+    (d.headers || [])
+      .filter((h2) => h2 && h2.enabled !== false && (h2.key || '').trim())
+      .map((h2) => String(h2.key).trim().toLowerCase()),
+  );
+  const out = [];
+  const mode = d.bodyMode || 'none';
+  let bodyPresent = false;
+  let autoCt = null;
+  if (mode === 'json') {
+    bodyPresent = String(d.bodyText || '').trim() !== '';
+    autoCt = 'application/json';
+  } else if (mode === 'text') {
+    bodyPresent = String(d.bodyText || '') !== '';
+    const lang = d.rawLang && d.rawLang !== 'json' ? d.rawLang : 'text';
+    autoCt = { javascript: 'application/javascript', html: 'text/html', xml: 'application/xml', text: 'text/plain' }[lang] || 'text/plain';
+  } else if (mode === 'form') {
+    bodyPresent = (d.bodyForm || []).some((p) => p && p.enabled !== false && (p.key || p.value));
+    autoCt = 'application/x-www-form-urlencoded';
+  } else if (mode === 'multipart') {
+    bodyPresent = (d.bodyMultipart || []).some((p) => p && p.enabled !== false && p.key);
+    autoCt = 'multipart/form-data; boundary=<calculated when request is sent>';
+  } else if (mode === 'binary') {
+    bodyPresent = !!(d.bodyFile && String(d.bodyFile).trim());
+    autoCt = '<calculated when request is sent>';
+  } else if (mode === 'graphql') {
+    bodyPresent = true;
+    autoCt = 'application/json';
+  }
+  if (bodyPresent && autoCt && !userSet.has('content-type')) out.push({ key: 'Content-Type', value: autoCt });
+  if (bodyPresent) out.push({ key: 'Content-Length', value: '<calculated when request is sent>' });
+  if (hasHost) out.push({ key: 'Host', value: '<calculated when request is sent>' });
+  if (!userSet.has('user-agent')) out.push({ key: 'User-Agent', value: `Pulse/${APP_VERSION}` });
+  if (!userSet.has('accept')) out.push({ key: 'Accept', value: '*/*' });
+  if (!userSet.has('accept-encoding')) out.push({ key: 'Accept-Encoding', value: 'gzip, br' });
+  return out;
+}
+
 function renderRequestBar(tab) {
   const d = tab.draft;
 
@@ -1539,7 +1581,8 @@ function renderRequestBar(tab) {
 function renderSubTabs(tab) {
   const d = tab.draft;
   const activeParams = (d.params || []).filter((p) => p.enabled !== false && (p.key || p.value)).length;
-  const activeHeaders = (d.headers || []).filter((p) => p.enabled !== false && p.key).length;
+  const activeHeaders = (d.headers || []).filter((p) => p.enabled !== false && p.key).length
+    + (tab.hideAutoHeaders ? 0 : autoHeadersOf(d).length);
   const defs = [
     ['params', 'Params' + (activeParams ? ` (${activeParams})` : '')],
     ['headers', 'Headers' + (activeHeaders ? ` (${activeHeaders})` : '')],
@@ -1705,7 +1748,18 @@ function renderKvPane(tab, mode) {
       return sel;
     })();
 
+    const autoToggle = isParams ? null : h('button', {
+      class: 'btn btn-ghost bd-auto-toggle',
+      title: '自动生成的请求头（Content-Type / Content-Length / Host / User-Agent / Accept / Accept-Encoding）由 Pulse 发送时补上',
+      onclick: (e) => {
+        e.stopPropagation();
+        tab.hideAutoHeaders = !tab.hideAutoHeaders;
+        redraw();
+        syncCounts();
+      },
+    }, tab.hideAutoHeaders ? '显示自动生成的请求头' : '隐藏自动生成的请求头');
     const tools = h('div', { class: 'bd-tools' },
+      autoToggle,
       h('button', { class: 'btn btn-ghost bd-bulk', title: '批量编辑（文本）', onclick: (e) => {
         e.stopPropagation();
         if (isParams) tab.bulkParams = !bulk; else tab.bulkHeaders = !bulk;
@@ -1816,6 +1870,17 @@ function renderKvPane(tab, mode) {
       inp.addEventListener('input', () => { phantom[field] = inp.value; commitPhantom(field); });
       return inp;
     };
+    // 自动生成的请求头（只读展示，跟 Postman 一样默认显示）
+    if (!isParams && !tab.hideAutoHeaders) {
+      for (const ah of autoHeadersOf(d)) {
+        wrap.append(h('div', { class: 'bd-row auto-row', title: '发送时自动生成' },
+          h('div', { class: 'bd-auto-cell auto-key' }, ah.key),
+          h('div', { class: 'bd-auto-cell auto-val' }, ah.value),
+          h('div', { class: 'bd-auto-cell' }, ''),
+          h('div', { class: 'bd-auto-cell auto-info' }, 'ⓘ'),
+        ));
+      }
+    }
     wrap.append(h('div', { class: 'bd-row bd-ph' }, phField('key'), phField('value'), phField('description'), h('span', {})));
   };
 
