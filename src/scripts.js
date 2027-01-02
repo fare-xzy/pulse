@@ -3,6 +3,7 @@
 
 import { db, interpolate } from './store.js';
 import * as api from './api.js';
+import CryptoJS from './cryptojs.js';
 
 function errStr(e) {
   if (!e) return String(e);
@@ -393,8 +394,12 @@ export function createScriptRuntime(opts = {}) {
       for (const code of codes || []) {
         if (!code || !String(code).trim()) continue;
         try {
-          const fn = new Function('pm', 'console', String(code));
-          const ret = fn(pm, consoleShim);
+          const requireShim = (name) => {
+            if (/^crypto-js$/.test(String(name))) return CryptoJS;
+            throw new Error('require 只支持 crypto-js：' + name);
+          };
+          const fn = new Function('pm', 'console', 'CryptoJS', 'require', String(code));
+          const ret = fn(pm, consoleShim, CryptoJS, requireShim);
           if (ret && typeof ret.then === 'function') await ret;
         } catch (e) {
           errors.push(errStr(e));

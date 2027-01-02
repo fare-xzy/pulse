@@ -8,7 +8,7 @@
     "tauri": "tauri",
     "dev": "tauri dev",
     "build": "tauri build",
-    "test": "node tests/smoke.cjs && node tests/script.test.mjs && node tests/codegen.test.mjs && node tests/import.test.mjs && node tests/postman.test.mjs && node tests/load.test.mjs && node tests/cli.test.mjs",
+    "test": "node tests/smoke.cjs && node tests/script.test.mjs && node tests/codegen.test.mjs && node tests/import.test.mjs && node tests/postman.test.mjs && node tests/crypto.test.mjs && node tests/load.test.mjs && node tests/cli.test.mjs",
     "test:smoke": "node tests/smoke.cjs"
   },
   "devDependencies": {
