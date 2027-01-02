@@ -284,7 +284,7 @@ input::placeholder, textarea::placeholder { color: var(--dim); }
 .tab-add { width: 28px; height: 28px; border-radius: 8px; color: var(--muted); font-size: 16px; flex: 0 0 auto; }
 .tab-add:hover { background: var(--panel); color: var(--text); box-shadow: var(--shadow-sm); }
 
-.workspace { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--panel); }
+.workspace { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--panel); position: relative; }
 
 /* 请求栏 */
 .request-bar {
@@ -956,3 +956,16 @@ html[data-theme="dark"] .tab:hover { background: rgba(148, 163, 184, 0.12); }
 .ctx-item:hover .ctx-ico { color: var(--text); }
 .ctx-item.danger:hover .ctx-ico { color: var(--red); }
 .ctx-item.disabled .ctx-ico { color: var(--dim); }
+
+/* 打开请求时的加载层（大报文渲染前先给反馈，不会卡在外面没反应） */
+.open-loading {
+  position: absolute; inset: 0; z-index: 90; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 12px; background: var(--panel);
+}
+.open-spinner {
+  width: 26px; height: 26px; border-radius: 50%;
+  border: 3px solid var(--line); border-top-color: var(--accent);
+  animation: open-spin 0.75s linear infinite;
+}
+@keyframes open-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+.open-loading-text { font-size: 12.5px; color: var(--muted); }

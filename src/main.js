@@ -1022,6 +1022,17 @@ function clearHistory() {
 
 // ---------------------------------------------------------------- 标签页
 
+/** 点开请求默认落在已配置的那个页签：有 body → Body；认证 → Auth；脚本 → 脚本；参数 → Params；请求头 → Headers */
+function defaultSubTabOf(d) {
+  if (!d) return 'params';
+  if (d.bodyMode && d.bodyMode !== 'none') return 'body';
+  if (d.auth && d.auth.type && d.auth.type !== 'none') return 'auth';
+  if (String(d.preRequestScript || '').trim() || String(d.testScript || '').trim()) return 'scripts';
+  if ((d.params || []).some((p) => p && p.enabled !== false && (p.key || p.value))) return 'params';
+  if ((d.headers || []).some((p) => p && p.enabled !== false && p.key)) return 'headers';
+  return 'params';
+}
+
 function makeTab(draft, meta = {}) {
   return {
     id: uid(),
@@ -1030,7 +1041,7 @@ function makeTab(draft, meta = {}) {
     draft: cloneDraft(draft),
     response: null,
     sending: false,
-    subTab: 'params',
+    subTab: defaultSubTabOf(draft),
     respTab: 'body',
     pretty: true,
     localVars: {},
@@ -1052,16 +1063,58 @@ function newTab(draft) {
   return tab;
 }
 
+function showOpenLoading(label) {
+  if (!els.workspace) return;
+  let ov = document.getElementById('open-loading');
+  if (!ov) {
+    ov = h('div', { class: 'open-loading', id: 'open-loading' },
+      h('div', { class: 'open-spinner' }),
+      h('div', { class: 'open-loading-text' }, label || '正在打开…'),
+    );
+    els.workspace.append(ov);
+  } else {
+    const t = ov.querySelector('.open-loading-text');
+    if (t) t.textContent = label || '正在打开…';
+  }
+}
+function hideOpenLoading() {
+  const ov = document.getElementById('open-loading');
+  if (ov) ov.remove();
+}
+function draftIsHeavy(d) {
+  if (!d) return false;
+  return String(d.bodyText || '').length + String(d.graphqlQuery || '').length > 20000;
+}
 function openFromCollection(colId, req) {
   const existing = state.tabs.find((t) => t.requestId === req.id);
-  if (existing) { activateTab(existing.id); return; }
-  const tab = makeTab(req, { requestId: req.id, collectionId: colId });
-  state.tabs.push(tab);
-  state.activeTabId = tab.id;
-  state.expanded.add(colId);
-  renderTabs();
-  renderSidebar();
-  renderWorkspace();
+  if (existing) {
+    if (draftIsHeavy(existing.draft) && typeof requestAnimationFrame === 'function') {
+      showOpenLoading(`正在打开 ${req.name || '请求'}…`);
+      requestAnimationFrame(() => setTimeout(() => {
+        try { activateTab(existing.id); } catch (e) { hideOpenLoading(); toast('打开请求失败: ' + ((e && e.message) || e), 'err'); }
+      }, 0));
+    } else {
+      activateTab(existing.id);
+    }
+    return;
+  }
+  showOpenLoading(`正在打开 ${req && req.name ? req.name : '请求'}…`);
+  const doOpen = () => {
+    try {
+      const tab = makeTab(req, { requestId: req.id, collectionId: colId });
+      state.tabs.push(tab);
+      state.activeTabId = tab.id;
+      state.expanded.add(colId);
+      renderTabs();
+      renderSidebar();
+      renderWorkspace(); // 重建 workspace，loading 层随之移除
+    } catch (e) {
+      hideOpenLoading();
+      toast('打开请求失败: ' + ((e && e.message) || e), 'err');
+    }
+  };
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => setTimeout(doOpen, 0));
+  else setTimeout(doOpen, 0);
 }
 
 function openFromHistory(it) {
