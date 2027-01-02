@@ -24,6 +24,7 @@ import {
 import { fromPostman, toPostman, fromPostmanEnvironment } from './postman.js';
 import { fromOpenApi, fromHar, parseCurl } from './importers.js';
 import { runOne, buildRequest } from './run.js';
+import { parseJsonc } from './jsonc.js';
 import { GENERATORS, toCurl } from './codegen.js';
 import { flattenRequests, parseDataFile, buildJUnit, buildHtmlReport } from './runner.js';
 import { toMarkdown, toHtmlDoc, markdownToHtml } from './docs.js';
@@ -1394,6 +1395,53 @@ function renderRequestBar(tab) {
     renderTabs();
   });
 
+  // 变量作用域查找（Local > 环境 > 集合 > 全局，跟 activeVars 优先级一致）
+  const findVarIn = (list, key) => {
+    for (const v of list || []) {
+      if (v && v.enabled !== false && v.key === key) return v;
+    }
+    return null;
+  };
+  const lookupUrlVar = (key) => {
+    const lv = tab.localVars || {};
+    if (Object.prototype.hasOwnProperty.call(lv, key)) return { value: String(lv[key] ?? ''), scope: 'Local', badge: 'L' };
+    const env = (db.environments || []).find((e) => e.id === db.activeEnvId);
+    const ev = env ? findVarIn(env.vars, key) : null;
+    if (ev) return { value: String(ev.value ?? ''), scope: 'Environment', badge: 'E' };
+    const col = (db.collections || []).find((c) => c.id === tab.collectionId);
+    const cv = col ? findVarIn(col.variables, key) : null;
+    if (cv) return { value: String(cv.value ?? ''), scope: 'Collection', badge: 'C' };
+    const gv = findVarIn(db.globals, key);
+    if (gv) return { value: String(gv.value ?? ''), scope: 'Global', badge: 'G' };
+    return null;
+  };
+  const URL_VAR_RE = /\{\{\s*([^{}]*?)\s*\}\}/g;
+
+  const urlHlIn = h('span', { class: 'url-hl-in' });
+  const urlHl = h('div', { class: 'url-hl', 'aria-hidden': 'true' }, urlHlIn);
+  const varPop = h('div', { class: 'url-var-pop', hidden: true });
+  let varPopOpen = false;
+  const hideVarPop = () => { varPop.hidden = true; varPopOpen = false; };
+
+  const paintUrlHl = (text) => {
+    if (!text) { urlHlIn.innerHTML = ''; return; }
+    let html = '';
+    let last = 0;
+    URL_VAR_RE.lastIndex = 0;
+    let m;
+    while ((m = URL_VAR_RE.exec(text))) {
+      html += escapeHtml(text.slice(last, m.index));
+      const info = lookupUrlVar(m[1]);
+      html += `<span class="url-var${info ? '' : ' unknown'}">${escapeHtml(m[0])}</span>`;
+      last = m.index + m[0].length;
+    }
+    html += escapeHtml(text.slice(last));
+    urlHlIn.innerHTML = html;
+  };
+  const syncUrlScroll = () => {
+    urlHlIn.style.transform = `translateX(${-urlInput.scrollLeft}px)`;
+  };
+
   const urlInput = h('input', {
     class: 'url-input',
     placeholder: '输入 URL，例如 https://api.example.com/users?page=1   （支持 {{变量}}）',
@@ -1401,18 +1449,88 @@ function renderRequestBar(tab) {
     autocomplete: 'off',
   });
   urlInput.value = d.url || '';
+  paintUrlHl(urlInput.value);
   urlInput.addEventListener('input', () => {
     d.url = urlInput.value;
     d.params = urlParams(d.url);
+    paintUrlHl(d.url);
+    syncUrlScroll();
+    hideVarPop();
     refreshSubtabs(tab);
   });
+  urlInput.addEventListener('scroll', syncUrlScroll);
   urlInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); sendActive(); }
+    if (e.key === 'Escape') hideVarPop();
   });
+
+  const urlWrap = h('div', { class: 'url-wrap' }, urlHl, urlInput, varPop);
+
+  // 点击 URL 里的 {{变量}}：按等宽字体量像素定位到字符下标，弹出 Postman 风格变量卡片
+  urlInput.addEventListener('click', (e) => {
+    const text = urlInput.value;
+    if (!text) return;
+    const cs = getComputedStyle(urlInput);
+    if (!_hlCanvasCtx) _hlCanvasCtx = document.createElement('canvas').getContext('2d');
+    _hlCanvasCtx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    const padL = parseFloat(cs.paddingLeft || 0);
+    const clickX = e.clientX - urlInput.getBoundingClientRect().left - padL + urlInput.scrollLeft;
+    // 点击位置落在哪个变量 token 的像素区间里
+    let hit = null;
+    URL_VAR_RE.lastIndex = 0;
+    let m;
+    while ((m = URL_VAR_RE.exec(text))) {
+      const sx = _hlCanvasCtx.measureText(text.slice(0, m.index)).width;
+      const ex = _hlCanvasCtx.measureText(text.slice(0, m.index + m[0].length)).width;
+      if (clickX >= sx - 2 && clickX <= ex + 2) { hit = { key: m[1], token: m[0], start: m.index, sx }; break; }
+    }
+    if (!hit) { hideVarPop(); return; }
+    const info = lookupUrlVar(hit.key);
+    varPop.innerHTML = '';
+    const valBox = h('div', { class: 'url-var-val' + (info ? '' : ' missing') }, info ? info.value : '未定义');
+    const listBox = h('div', { class: 'url-var-list', hidden: true });
+    // 请求里用到的所有变量（URL 中的）
+    const seen = new Set();
+    URL_VAR_RE.lastIndex = 0;
+    let mv;
+    while ((mv = URL_VAR_RE.exec(text))) {
+      if (seen.has(mv[1])) continue;
+      seen.add(mv[1]);
+      const inf = lookupUrlVar(mv[1]);
+      listBox.append(h('div', { class: 'url-var-row' },
+        h('span', { class: 'url-var-key' }, `{{${mv[1]}}}`),
+        h('span', { class: 'url-var-rowval' }, inf ? inf.value : '未定义'),
+        h('span', { class: 'url-scope-badge' + (inf ? '' : ' none') }, inf ? inf.badge : '?'),
+      ));
+    }
+    const link = h('button', {
+      class: 'url-var-link',
+      onclick: (ev) => { ev.stopPropagation(); listBox.hidden = !listBox.hidden; },
+    }, 'Variables in request →');
+    varPop.append(
+      valBox,
+      h('div', { class: 'url-var-meta' },
+        h('span', { class: 'url-scope-badge' + (info ? '' : ' none') }, info ? info.badge : '?'),
+        h('span', { class: 'url-scope-name' }, info ? info.scope : '未找到变量'),
+        h('span', { class: 'url-var-spacer' }),
+        link,
+      ),
+      listBox,
+    );
+    varPop.hidden = false;
+    varPopOpen = true;
+    const maxLeft = Math.max(0, urlWrap.clientWidth - 340);
+    varPop.style.left = Math.max(0, Math.min(hit.sx - urlInput.scrollLeft, maxLeft)) + 'px';
+  });
+  const onDocDown = (ev) => {
+    if (!document.body.contains(urlInput)) { document.removeEventListener('mousedown', onDocDown, true); return; }
+    if (varPopOpen && !varPop.contains(ev.target) && ev.target !== urlInput) hideVarPop();
+  };
+  document.addEventListener('mousedown', onDocDown, true);
 
   return h('div', { class: 'request-bar' },
     methodSel,
-    h('div', { class: 'url-box' }, urlInput),
+    h('div', { class: 'url-box' }, urlWrap),
     makeSendButton(tab),
     h('button', { class: 'btn btn-ghost code-btn', title: '生成代码 (cURL / JS / Python / Java / Go)', onclick: () => openCodeModal(tab) }, '代码'),
   );
@@ -1911,7 +2029,7 @@ function renderRawPane(tab) {
     if (!text.trim()) return;
     if (l === 'json') {
       try {
-        d.bodyText = JSON.stringify(JSON.parse(text), null, 2);
+        d.bodyText = JSON.stringify(parseJsonc(text), null, 2);
         ta.value = d.bodyText;
         paint();
         toast('已美化');
@@ -2802,19 +2920,59 @@ function formatXml(xml) {
   return out.join('\n');
 }
 
+let _hlCanvasCtx = null;
 function highlightJson(text) {
-  // 只转义 & < >（不能转义 " —— 正则要靠引号识别字符串）
-  const esc = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  return esc.replace(
-    /("(?:\\u[a-fA-F0-9]{4}|\\[^u]|[^\\"])*"(?:\s*:)?|\b(?:true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g,
-    (m) => {
-      let cls = 'j-num';
-      if (m.startsWith('"')) cls = /:\s*$/.test(m) ? 'j-key' : 'j-str';
-      else if (m === 'true' || m === 'false') cls = 'j-bool';
-      else if (m === 'null') cls = 'j-null';
-      return `<span class="${cls}">${m}</span>`;
-    },
-  );
+  // JSONC 感知高亮：注释（// 与 /* */）单独上色，其它字符原样保留（不能改长度，要和 textarea 对齐）
+  const esc = (x) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const out = [];
+  const n = text.length;
+  let i2 = 0;
+  while (i2 < n) {
+    const ch = text[i2];
+    if (ch === ' ' || ch === '\n' || ch === '\t' || ch === '\r') { out.push(ch); i2 += 1; continue; }
+    if (ch === '/' && text[i2 + 1] === '/') {
+      let j2 = i2;
+      while (j2 < n && text[j2] !== '\n') j2 += 1;
+      out.push(`<span class="j-com">${esc(text.slice(i2, j2))}</span>`);
+      i2 = j2;
+      continue;
+    }
+    if (ch === '/' && text[i2 + 1] === '*') {
+      let j2 = i2 + 2;
+      while (j2 < n && !(text[j2] === '*' && text[j2 + 1] === '/')) j2 += 1;
+      j2 = Math.min(n, j2 + 2);
+      out.push(`<span class="j-com">${esc(text.slice(i2, j2))}</span>`);
+      i2 = j2;
+      continue;
+    }
+    if (ch === '"') {
+      let j2 = i2 + 1;
+      while (j2 < n) {
+        if (text[j2] === '\\') { j2 += 2; continue; }
+        if (text[j2] === '"') { j2 += 1; break; }
+        j2 += 1;
+      }
+      let k2 = j2;
+      while (k2 < n && (text[k2] === ' ' || text[k2] === '\t' || text[k2] === '\n' || text[k2] === '\r')) k2 += 1;
+      const cls = text[k2] === ':' ? 'j-key' : 'j-str';
+      out.push(`<span class="${cls}">${esc(text.slice(i2, j2))}</span>`);
+      i2 = j2;
+      continue;
+    }
+    if (ch === '-' || (ch >= '0' && ch <= '9')) {
+      let j2 = i2 + 1;
+      while (j2 < n && /[0-9eE+\-.]/.test(text[j2])) j2 += 1;
+      out.push(`<span class="j-num">${esc(text.slice(i2, j2))}</span>`);
+      i2 = j2;
+      continue;
+    }
+    if (text.startsWith('true', i2)) { out.push('<span class="j-bool">true</span>'); i2 += 4; continue; }
+    if (text.startsWith('false', i2)) { out.push('<span class="j-bool">false</span>'); i2 += 5; continue; }
+    if (text.startsWith('null', i2)) { out.push('<span class="j-null">null</span>'); i2 += 4; continue; }
+    out.push(esc(ch));
+    i2 += 1;
+  }
+  return out.join('');
 }
 
 function renderRespBody(r, tab) {

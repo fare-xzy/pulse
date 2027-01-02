@@ -11,6 +11,7 @@ import {
   findRequestWithAncestors,
 } from './store.js';
 import { createScriptRuntime } from './scripts.js';
+import { normalizeJsonc } from './jsonc.js';
 
 export function btoaUtf8(s) {
   const bytes = new TextEncoder().encode(s);
@@ -95,7 +96,8 @@ export async function buildRequest(draft, vars) {
   let bodyFile = null;
   const hasCT = seenLower.has('content-type');
   if (d.bodyMode === 'json') {
-    const text = interpolate(d.bodyText || '', vars);
+    // raw JSON 里的 // 注释、/* */ 注释、尾逗号在发送前规范化掉（字符串里的 // 不动）
+    const text = normalizeJsonc(interpolate(d.bodyText || '', vars));
     if (text.trim() !== '') {
       body = text;
       if (!hasCT) { headers.push(['Content-Type', 'application/json']); seenLower.add('content-type'); }
